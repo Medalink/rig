@@ -2,6 +2,8 @@
 
 Rig shows the hardware in your Windows PC and where it connects to the motherboard. It tracks changes to PCIe, USB, and storage devices while it runs.
 
+![Rig maps a ROG Crosshair X870E Extreme with a Ryzen 9 9950X3D and an RTX 5090. The status bar shows live hardware readings.](docs/screenshots/board.png)
+
 ## Install on Windows 10 or 11
 
 Download the signed `Rig_*_x64-setup.exe` installer from [GitHub Releases](https://github.com/Medalink/rig/releases) and run it. To get a newer version, open **Settings** and select **Check for updates**. Rig verifies the update signature before installation.
@@ -26,6 +28,28 @@ Rig looks up product photos online using hardware model names. It checks the ima
 | `%APPDATA%\com.medalink.rig` | Window size and position |
 
 In **Settings**, you can clear the photo cache or reset the board pin calibration.
+
+## Screenshots
+
+**Rear I/O map and connected devices**
+
+![The USB4 port selected on the rear panel connects to a XENEON EDGE display.](docs/screenshots/rear-io.png)
+
+**Storage, M.2 slots, and GPU outputs**
+
+![The M.2 and SATA cards show drive photos, space usage, and which M.2 slot shares lanes with the graphics card.](docs/screenshots/storage.png)
+
+**Cooling, fan headers, and live sensors**
+
+![Motherboard fan and pump headers, USB controllers, and live GPU temperature, fan speed, and power readings.](docs/screenshots/cooling.png)
+
+**Board systems, PCIe topology, audio, firmware, and UPS**
+
+![The Systems view lists PCIe devices and link speeds, audio devices, BIOS settings, and a CyberPower battery backup.](docs/screenshots/systems.png)
+
+**Custom photo and product link dialog**
+
+![The Set photo / link dialog shows a Lian Li fan photo and its product page URL.](docs/screenshots/photo-link.png)
 
 ## Build on Windows
 
