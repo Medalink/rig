@@ -1,18 +1,20 @@
 import { toast } from "./signal/signal.js";
 import { connect, invoke, preview, upload } from "./rig-ipc.mjs";
-import { action, connections, escape, live, storage, summary } from "./hardware.mjs";
-import { changePin, compactMap, inspector, layout, pinmap, pinState } from "./maps.mjs";
+import { action, escape, live, storage, summary } from "./hardware.mjs";
+import { changePin, compactMap, inspector, layout, mapShell, pinmap, pinState, restorePins } from "./maps.mjs";
 
 const element = id => document.getElementById(id);
 const root = element("hardware");
 const maps = { board: pinState(), "rear-io": pinState() };
 const changed = new Map();
 const pending = new Set();
+const markup = new WeakMap();
 let snapshot;
 let page;
 let unread = 0;
 let dragging = false;
-let lastMarkup;
+let deferredSnapshot;
+let renderedPage;
 let reveal = false;
 
 function markUnread(count) {
@@ -42,12 +44,30 @@ function controlKey(node) {
 }
 
 function busy() {
+  const state = maps[page];
+  const dirty = maps.board.edits.size || maps["rear-io"].edits.size;
   for (const button of document.querySelectorAll("[data-action]")) {
     const waiting = pending.has(controlKey(button));
-    button.disabled = waiting || (!snapshot && button.dataset.action !== "retry");
+    const action = button.dataset.action;
+    button.disabled = waiting || (!snapshot && action !== "retry")
+      || (action === "undo" && !state.undoStack.length)
+      || (action === "redo" && !state.redoStack.length)
+      || (action === "save" && !dirty);
     if (waiting) button.setAttribute("aria-busy", "true");
     else button.removeAttribute("aria-busy");
   }
+}
+
+function update(selector, html) {
+  const node = selector ? root.querySelector(selector) : root;
+  if (markup.get(node) === html) return;
+  const focused = document.activeElement;
+  const key = node.contains(focused) ? controlKey(focused) : null;
+  const buttons = () => Array.from(node.querySelectorAll("button")).filter(button => controlKey(button) === key);
+  const index = key ? buttons().indexOf(focused) : -1;
+  node.innerHTML = html;
+  markup.set(node, html);
+  if (index >= 0) buttons()[index]?.focus({ preventScroll: true });
 }
 
 function render() {
@@ -58,35 +78,33 @@ function render() {
   element("cache-status").textContent = `${cached} cached / ${photos.length} total`;
   element("machine").textContent = preview ? "Preview" : s.hostname;
   root.removeAttribute("aria-busy");
-  let html = "";
-  if (page === "board") html = summary(s) + pinmap(s, maps, false, changed);
-  if (page === "rear-io") html = pinmap(s, maps, true, changed) + connections(s);
-  if (page === "storage") html = storage(s);
-  if (page === "live") html = live(s);
-  if (html !== lastMarkup) {
-    const mapScroll = root.querySelector(".sd-schedule-board")?.scrollLeft;
-    const focused = document.activeElement;
-    const key = root.contains(focused) ? controlKey(focused) : null;
-    const buttons = () => Array.from(root.querySelectorAll("button")).filter(button => controlKey(button) === key);
-    const index = key ? buttons().indexOf(focused) : -1;
-    root.innerHTML = html;
-    lastMarkup = html;
-    const viewport = root.querySelector(".sd-schedule-board");
-    if (viewport && mapScroll) viewport.scrollLeft = mapScroll;
-    if (index >= 0) buttons()[index]?.focus({ preventScroll: true });
+  if (maps[page]) {
+    const rear = page === "rear-io";
+    if (page !== renderedPage) update(null, mapShell(rear));
+    if (!rear) update("#summary", summary(s));
+    pinmap(root, s, maps, rear, changed, update);
+  } else {
+    update(null, page === "storage" ? storage(s) : page === "live" ? live(s) : "");
   }
+  renderedPage = page;
   busy();
   if (reveal) {
     reveal = false;
     const target = root.querySelector('.sd-pinmap-spot[aria-pressed="true"]');
     target?.focus({ preventScroll: true });
-    target?.closest(".sd-grid").scrollIntoView({ block: "start" });
+    target?.closest(".sd-pinmap-layout").scrollIntoView({ block: "start" });
     target?.scrollIntoView({ block: "nearest", inline: "center" });
   }
 }
 
 function receive(next) {
+  if (dragging) {
+    deferredSnapshot = next;
+    return;
+  }
   if (snapshot && snapshot.layoutMeta.boardKey !== next.layoutMeta.boardKey) {
+    markup.delete(root);
+    renderedPage = null;
     maps.board = pinState();
     maps["rear-io"] = pinState();
   }
@@ -100,21 +118,46 @@ function select(id) {
   for (const node of root.querySelectorAll('[data-pin-id], [data-action="select"]')) {
     node.setAttribute("aria-pressed", String((node.dataset.pinId ?? node.dataset.key) === id));
   }
-  if (compactMap.matches && !dragging) {
-    root.querySelector('.sd-pinmap-spot[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
-  }
-  element("inspector").innerHTML = inspector(snapshot, state, page === "rear-io");
-  lastMarkup = null;
+  markup.delete(root.querySelector(".sd-pinmap-layer"));
+  markup.delete(element("shortcuts"));
+  update("#inspector", inspector(snapshot, state, page === "rear-io"));
+  element("inspector").scrollTop = 0;
   busy();
 }
 
+const currentParts = () => page === "board" ? snapshot.slots : snapshot.rearPorts;
+
+function historyAction(action) {
+  if (dragging) return;
+  restorePins(root, maps[page], currentParts(), action);
+  markup.delete(root.querySelector(".sd-pinmap-layer"));
+  busy();
+}
+
+window.addEventListener("keydown", event => {
+  if (!maps[page]?.editing || !(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented) return;
+  if (event.target.closest?.("input, textarea, select, [contenteditable], dialog")) return;
+  const key = event.key.toLowerCase();
+  if (key !== "z" && key !== "y") return;
+  event.preventDefault();
+  historyAction(key === "y" || event.shiftKey ? "redo" : "undo");
+});
+
+root.addEventListener("sd:pinmap-zoom", ({ detail }) => {
+  const { scale, tx, ty, min, max } = detail;
+  root.querySelector('output[aria-label="Zoom"]').value = Math.round(scale * 100) + "%";
+  root.querySelector("[data-sd-pinmap-zoom-reset]").disabled = scale === 1 && !tx && !ty;
+  root.querySelector("[data-sd-pinmap-zoom-in]").disabled = scale >= max;
+  root.querySelector("[data-sd-pinmap-zoom-out]").disabled = scale <= min;
+});
 root.addEventListener("sd:pinmap-select", ({ detail }) => select(detail.id));
 root.addEventListener("sd:pinmap-move", ({ detail }) => {
   if (maps[page].selected !== detail.id) select(detail.id);
 });
 root.addEventListener("sd:pinmap-change", ({ detail }) => {
-  changePin(maps[page], detail);
-  lastMarkup = null;
+  changePin(maps[page], currentParts().find(p => p.id === detail.id), detail);
+  markup.delete(root.querySelector(".sd-pinmap-layer"));
+  busy();
 });
 root.addEventListener("pointerdown", event => {
   if (event.target.closest("[data-calibrating] .sd-pinmap-spot")) dragging = true;
@@ -123,7 +166,10 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
   window.addEventListener(type, () => {
     if (!dragging) return;
     dragging = false;
-    requestAnimationFrame(render);
+    if (deferredSnapshot) {
+      receive(deferredSnapshot);
+      deferredSnapshot = null;
+    } else if (renderedPage !== page) render();
   });
 }
 
@@ -169,6 +215,8 @@ async function perform(name, key) {
       else render();
       return;
     case "select": return select(key);
+    case "undo":
+    case "redo": return historyAction(name);
     case "filter":
       state.filter = Number(key);
       return render();
@@ -181,6 +229,8 @@ async function perform(name, key) {
       const next = name === "save" ? await invoke("save_board_layout", { layout: layout(snapshot, maps) }) : await invoke("reset_board_layout");
       for (const map of Object.values(maps)) {
         map.edits.clear();
+        map.undoStack.length = 0;
+        map.redoStack.length = 0;
         map.editing = false;
       }
       receive(next);
@@ -248,7 +298,10 @@ async function boot() {
 }
 
 export function startRig(navigate) {
-  compactMap.addEventListener("change", render);
+  compactMap.addEventListener("change", () => {
+    renderedPage = null;
+    render();
+  });
   new MutationObserver(async () => {
     if (!snapshot) return;
     if (preview) receive(await invoke("get_snapshot"));

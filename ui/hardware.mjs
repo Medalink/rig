@@ -5,7 +5,7 @@ export function escape(value) {
 }
 
 export const join = (...values) => values.filter(Boolean).join(" · ");
-const cap = word => word.charAt(0).toUpperCase() + word.slice(1).replaceAll("_", " ");
+export const cap = word => word.charAt(0).toUpperCase() + word.slice(1).replaceAll("_", " ");
 const tones = { populated: "success", onboard: "accent", shared_lanes: "warning", added: "success", removed: "danger", updated: "pending", up: "success" };
 export const tone = status => tones[status] ? `data-tone="${tones[status]}"` : "";
 export const badge = status => `<span class="sd-badge" ${tone(status)}>${escape(cap(status))}</span>`;
@@ -28,7 +28,7 @@ function capacity(bytes) {
 function link(part) {
   const { linkGenCurrent: gen, linkWidthCurrent: width, linkWidthMax: max, pciBus: bus } = part;
   const pci = gen || width ? `PCIe${gen ? ` ${gen}.0` : ""}${width ? ` x${width}` : ""}${max && max !== width ? ` / x${max}` : ""}` : "";
-  return join(part.busType, pci, bus != null && `Bus ${bus}`);
+  return join(part.busType, part.busSummary || pci, bus != null && `Bus ${bus}`);
 }
 
 export function action(label, name, key = "", attrs = "") {
@@ -64,15 +64,53 @@ function modules(s) {
     </div>${[...new Set(memory.filter(m => m.populated).map(m => join(m.partNumber, m.configuredMt && `${m.configuredMt} MT/s`)))].map(muted).join("")}`;
 }
 
+function volumes(d) {
+  return d.driveLetters.map((letter, i) => join(letter, d.volumeLabels[i])).join(" / ");
+}
+
+function driveSummary(d) {
+  const usage = d.usedPercent == null ? capacity(d.sizeBytes) : `${d.usedPercent}% used`;
+  const free = d.freeBytes == null ? "" : ` (${capacity(d.freeBytes)} free)`;
+  return join(d.friendlyName || d.model, volumes(d), usage + free);
+}
+
+function slotSummary(s, slot) {
+  if (slot.driveIndices.length) return slot.driveIndices.map(i => driveSummary(s.storage[i])).join(" / ");
+  let detail = slot.detail;
+  if (slot.kind === "cpu") detail ||= `${s.cpu.cores} cores / ${s.cpu.threads} threads`;
+  if (slot.kind === "ram") detail ||= s.memory.slots.filter(m => m.populated)
+    .map(m => join(`${m.locator} ${gigabytes(m.capacityBytes)}`, m.configuredMt && `${m.configuredMt} MT/s`)).join(" / ");
+  const fallback = slot.status === "empty" ? "No device detected" : slot.status === "onboard" ? "Built into the motherboard" : "Device details unavailable";
+  return join(slot.partTitle, slot.partSubtitle, detail) || fallback;
+}
+
+function portSummary(port) {
+  return port.devices.map(d => join(d.name, d.detail !== port.controller && d.detail)).join(" / ")
+    || port.summary || (port.status === "utility" ? "Board controls" : "No device detected");
+}
+
+export function pinTip(s, part, id) {
+  const url = part.photoKeys.map(key => assetUrl(s, key)).find(Boolean);
+  const meta = join(cap(part.status), part.controller || part.busSummary);
+  const body = part.devices ? portSummary(part) : join(slotSummary(s, part), part.note);
+  return `<template id="${escape(id)}">
+    <div class="sd-tip-head">
+      ${url ? `<img class="sd-tip-media" src="${escape(url)}" alt="">` : ""}
+      <div><p class="sd-tip-title">${escape(part.label)}</p><p class="sd-tip-meta">${escape(meta)}</p></div>
+    </div>
+    <p class="sd-tip-body">${escape(body)}</p>
+  </template>`;
+}
+
 function driveDetails(s, d) {
   const usage = d.usedPercent;
-  const volumes = d.driveLetters.map((letter, i) => join(letter, d.volumeLabels[i])).join(" / ");
+  const labels = volumes(d);
   const parts = d.partitions.map(p => `<li>${capacity(p.sizeBytes)} · ${escape(p.kind || p.typeGuid)}</li>`);
   return `<div class="sd-stack" style="--gap:8px">
     ${title(d.friendlyName || d.model)}
     ${muted(join(d.model !== d.friendlyName && d.model, link(d), capacity(d.sizeBytes)))}
     ${photo(s, d.photoKey, d.friendlyName)}
-    ${volumes ? `<b>${escape(volumes)}</b>` : ""}
+    ${labels ? `<b>${escape(labels)}</b>` : ""}
     ${usage == null ? "" : `<div class="sd-progress" role="progressbar" aria-label="Space used" aria-valuenow="${usage}" style="--value:${usage}" ${usage >= 85 ? 'data-tone="warning"' : ""}></div>
       ${muted(`${usage}% used · ${capacity(d.freeBytes)} free of ${capacity(d.usedBytes + d.freeBytes)}`)}`}
     ${parts.length ? `<ul class="sd-stack" aria-label="Partitions" style="--gap:4px">${parts.join("")}</ul>` : ""}
@@ -82,23 +120,18 @@ function driveDetails(s, d) {
 export function slotCard(s, slot, show = false) {
   const drives = slot.driveIndices.map(i => s.storage[i]);
   const keys = new Set(slot.photoKeys);
-  if (slot.kind === "usb_header") {
-    for (const group of s.usbControllers.filter(g => g.kind === "internal")) {
-      for (const d of group.devices) keys.add(d.photoKey);
-    }
-  }
   if (slot.kind === "ram") for (const m of s.memory.slots) if (m.populated) keys.add(m.photoKey);
   for (const d of drives) keys.delete(d.photoKey);
   const gpu = s.gpus.find(g => g.slotId === slot.id);
   const detail = slot.kind === "cpu" ? join(slot.detail || `${s.cpu.cores} cores / ${s.cpu.threads} threads`, s.cpu.maxMhz && `${s.cpu.maxMhz} MHz`) : slot.detail;
   return card(`${head(slot)}
-    ${!drives.length && slot.partTitle && slot.kind !== "usb_header" ? title(slot.partTitle) : ""}
+    ${!drives.length && slot.partTitle ? title(slot.partTitle) : ""}
     ${muted(join(gpu ? link(gpu) : drives.length && slot.kind !== "sata" ? "" : slot.busSummary, !drives.length && slot.partSubtitle))}
     ${slot.kind === "ram" ? modules(s) : muted(detail)}
     ${slot.status === "empty" ? muted("No device detected") : ""}
     ${[...keys].map(key => {
       const device = slot.kind === "usb_header" && s.usbControllers.flatMap(g => g.devices).find(d => d.photoKey === key);
-      return device ? title(device.name) + photo(s, key, device.name) : photo(s, key, slot.partTitle || slot.label);
+      return photo(s, key, device?.name || slot.partTitle || slot.label);
     }).join("")}
     ${drives.map(d => driveDetails(s, d)).join("")}
     ${slot.note ? `<p class="sd-muted">${escape(slot.note)}</p>` : ""}
@@ -110,7 +143,7 @@ export function portCard(s, port) {
   const controller = port.controller || [...names].filter(Boolean).join(", ");
   return card(`${head(port)}${muted(controller)}
     ${port.devices.map(d => `<div class="sd-stack" style="--gap:8px">${title(d.name)}${muted(d.detail !== controller && d.detail)}${photo(s, d.photoKey, d.name)}</div>`).join("")}
-    ${port.devices.length ? "" : muted(port.summary || (port.status === "utility" ? "Board controls" : "No device detected"))}
+    ${port.devices.length ? "" : muted(portSummary(port))}
     ${title("Overview")}
     ${muted(join(`${s.rearPorts.filter(p => p.status === "populated").length} populated groups`, `${s.monitors.length} displays`, `${s.usbControllers.reduce((n, group) => n + group.devices.length, 0)} USB devices`))}`);
 }
@@ -119,12 +152,15 @@ export function summary(s) {
   const gpu = s.gpus.find(g => !g.isIntegrated) ?? s.gpus[0];
   const speed = s.memory.slots.find(m => m.populated && m.configuredMt)?.configuredMt;
   const open = kind => s.slots.filter(slot => slot.kind === kind && slot.status === "empty").length;
+  const sata = s.slots.find(slot => slot.kind === "sata");
+  const openSata = sata?.detail?.match(/^([0-9]+) of [0-9]+ SATA ports open/)?.[1]
+    ?? (sata?.label === "SATA6G_1–4" ? Math.max(0, 4 - sata.driveIndices.length) : null);
   const stats = [
     ["Motherboard", s.board.product, join(s.board.biosVersion && `BIOS ${s.board.biosVersion}`, s.board.formFactorGuess)],
     ["CPU & memory", s.cpu.name, join(s.cpu.threads && `${s.cpu.cores} cores / ${s.cpu.threads} threads`, gigabytes(s.memory.totalBytes), speed && `${speed} MT/s`)],
     ["Graphics", gpu?.displayName, gpu && link(gpu)],
     ["Storage & open slots", join(`${s.storage.length} drives`, capacity(s.storage.reduce((sum, drive) => sum + drive.sizeBytes, 0))),
-      `Open · ${open("m2") + open("dimm2")} M.2 · ${open("pcie")} PCIe · ${open("sata")} SATA groups`],
+      join("Open", `${open("m2") + open("dimm2")} M.2`, `${open("pcie")} PCIe`, openSata != null && `${openSata} SATA`)],
   ];
   return `<section class="sd-region" aria-label="System summary">
     <div class="sd-grid" style="--min:max(10rem,22%)">
@@ -188,7 +224,7 @@ export function live(s) {
   return region("Hardware monitor", `<div class="sd-split">
     <div class="sd-cluster"><span class="sd-badge" data-tone="${preview ? "pending" : "success"}">${monitor}</span>
     ${muted(`Last scan ${new Date(s.scannedAtMs).toLocaleString()} · ${s.scanDurationMs} ms`)}</div>
-    <div class="sd-cluster">${action("Rescan now", "rescan")}${action("Fetch missing photos", "lookup")}</div></div>`)
+    <div class="sd-cluster">${action("Rescan now", "rescan", "", 'data-sd-tip="Check for hardware changes"')}${action("Fetch missing photos", "lookup")}</div></div>`)
     + region("Recent changes", rows.length ? table("Recent changes", ["Local time", "Change", "Category", "Device", "Location"], rows)
       : empty("Plug or unplug a USB device, monitor, drive, or network cable to see live updates here."));
 }

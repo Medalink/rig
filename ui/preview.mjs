@@ -7,6 +7,7 @@ const integrated = "AMD Radeon Graphics";
 const cpu = "AMD Ryzen 9 9950X3D";
 const ram = "G.Skill Trident Z5 Neo";
 const disk = "Samsung 9100 PRO";
+const idleLink = "PCIe 5.0 x4 (idle Gen 1)";
 const display = "Corsair XENEON EDGE";
 
 function slot(id, label, kind, area, partTitle = "", photoKey, busSummary = "", driveIndices = [], note) {
@@ -28,12 +29,13 @@ function inventory() {
     slot("dimm2", "DIMM.2", "dimm2", [85, 12, 6, 43], "WD Black SN850X", "wd", "DIMM.2", [1]),
     slot("m-2-1", "M.2_1", "m2", [15, 57, 46, 7], disk, "ssd", "PCIe 5.0 x4", [0]),
     slot("pciex16-1", "PCIEX16_1", "pcie", [18, 66, 36, 4], gpu, "gpu", "PCIe 5.0 x8", [], "Shares CPU lanes with M.2_2."),
-    slot("m-2-2", "M.2_2", "m2", [16, 73, 41, 6], "Crucial T705", "crucial", "PCIe 5.0 x4", [2], "Shares CPU lanes with PCIEX16_1."),
+    slot("m-2-2", "M.2_2", "m2", [16, 73, 41, 6], "Crucial T705", "crucial", idleLink, [2], "Shares CPU lanes with PCIEX16_1."),
     slot("m-2-3", "M.2_3", "m2", [16, 81, 41, 6]),
     slot("pciex16-2", "PCIEX16_2", "pcie", [18, 91, 36, 4]),
-    slot("sata", "SATA6G_1–4", "sata", [93, 72, 6, 10], "Samsung 870 EVO", "sata", "SATA 6 Gb/s", [3]),
-    slot("slimsas", "SlimSAS", "slimsas", [81, 94, 8, 4]),
-    slot("usb", "USB headers", "usb_header", [58, 94, 18, 4], "Corsair iCUE LINK", "hub"),
+    { ...slot("sata", "SATA6G_1–4", "sata", [94.5, 71.5, 5, 9.5], "Samsung 870 EVO", "sata", "SATA 6 Gb/s", [3]), detail: "3 of 4 SATA ports open" },
+    slot("usb-1213", "USB_1213", "usb_header", [55.2, 95, 6.2, 4.2], "Corsair iCUE LINK", "hub"),
+    slot("slimsas", "SLIMSAS", "slimsas", [62.8, 93.8, 5.4, 4.8]),
+    slot("usb-1415", "USB_1415", "usb_header", [69.8, 95, 6.2, 4.2]),
     { ...slot("lcd", "5″ LCD", "lcd", [3, 7, 25, 45]), status: "onboard" },
   ];
   const monitors = [
@@ -51,12 +53,12 @@ function inventory() {
   const rearPorts = [
     { ...port("utility", "BIOS FlashBack", "utility", [5, 30, 10, 44], "Firmware"), status: "utility" },
     port("hdmi", "HDMI", "hdmi", [17, 50, 6, 35], integrated),
-    port("c1", "USB4 #1", "usb4", [26, 72, 9, 16], integrated, [{ name: display, detail: "DisplayPort Alt Mode", photoKey: "edge" }]),
-    port("c2", "USB4 #2", "usb4", [40, 72, 9, 16], "USB4"),
-    port("lan10", "10G LAN", "lan", [39, 20, 11, 25], "Marvell AQtion", [{ name: "Ethernet", detail: "10 Gbps" }]),
-    port("lan5", "5G LAN", "lan", [53, 20, 11, 25], "Realtek 5G"),
-    port("cluster", "USB 10G", "usb", [26, 18, 9, 48], "CPU and chipset",
-      [0, 2].map(i => ({ ...usbControllers[i].devices[0], detail: usbControllers[i].name })), [[53, 54, 11, 34], [69, 18, 9, 70]]),
+    port("c1", "USB4 #1", "usb4", [26.2, 72, 8.5, 15], integrated, [{ name: display, detail: "DisplayPort Alt Mode", photoKey: "edge" }]),
+    port("c2", "USB4 #2", "usb4", [39.2, 72, 8.5, 15], "USB4"),
+    port("lan10", "10G LAN", "lan", [38.5, 26, 10.5, 22], "Marvell AQtion", [{ name: "Ethernet", detail: "10 Gbps" }]),
+    port("lan5", "5G LAN", "lan", [52, 26, 10.5, 22], "Realtek 5G"),
+    port("cluster", "USB 10G", "usb", [26.2, 19, 8.5, 48], "CPU and chipset",
+      [0, 2].map(i => ({ ...usbControllers[i].devices[0], detail: usbControllers[i].name })), [[39.2, 53, 9.6, 14.5], [52, 53, 9.6, 34], [69, 19, 8.8, 68]]),
     port("radio", "Wi-Fi", "wifi", [81, 18, 6, 64], "MediaTek Wi-Fi 7"),
     port("audio", "Audio", "audio", [90, 21, 6, 65], "Realtek USB Audio"),
   ];
@@ -67,7 +69,8 @@ function inventory() {
     ["Samsung 870 EVO", "MZ-77E1T0", "sata", 931.5, null, "F:", "Archive", 32],
   ].map(([friendlyName, model, photoKey, size, gen, letter, label, usedPercent], diskNumber) => ({
     friendlyName, model, photoKey, sizeBytes: size * GiB, diskNumber, busType: gen ? "NVMe" : "SATA",
-    pciBus: gen ? diskNumber + 2 : null, linkGenCurrent: gen, linkWidthCurrent: gen && 4,
+    pciBus: gen ? diskNumber + 2 : null, linkGenCurrent: photoKey === "crucial" ? 1 : gen, linkWidthCurrent: gen && 4,
+    linkGenMax: gen, linkWidthMax: gen && 4, busSummary: photoKey === "crucial" ? idleLink : "",
     driveLetters: letter ? [letter] : [], volumeLabels: label ? [label] : [], usedPercent,
     usedBytes: letter && size * GiB * usedPercent / 100, freeBytes: letter && size * GiB * (100 - usedPercent) / 100,
     partitions: letter ? [] : [{ number: 1, sizeBytes: 2 * GiB, kind: "EFI" }, { number: 2, sizeBytes: 929.5 * GiB, kind: "Linux x86-64 root (/)" }],
