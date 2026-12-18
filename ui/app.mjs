@@ -1,11 +1,10 @@
-import { init, fps } from "./signal/signal.js";
+import { init } from "./signal/signal.js";
 import { fetchRelease } from "./packages/app-releases/index.mjs";
 import { desktopUpdate } from "./desktop.mjs";
 
 import { startRig } from "./rig.mjs";
-import { watchFrames, navigate } from "./navigation.mjs";
+import { navigate } from "./navigation.mjs";
 init();
-watchFrames(fps);
 startRig(navigate);
 
 const element = id => document.getElementById(id);
@@ -20,12 +19,10 @@ const desktop = Boolean(window.__TAURI__);
 let current;
 let update;
 
-element("bar-version")?.replaceChildren(installed);
-element("bar-surface")?.replaceChildren(desktop ? "desktop" : "web");
-
 function setStatus(message, tone, alert = false) {
   status.textContent = message;
-  element("bar-status")?.replaceChildren(tone === "danger" ? "Update failed" : message);
+  status.dataset.tone = tone;
+  barCheck.dataset.sdTip = alert ? "Update available" : `Check for updates · ${message}`;
   updateGlyph?.setAttribute("data-tone", tone);
   updateGlyph?.toggleAttribute("data-alert", alert || tone === "danger");
 }

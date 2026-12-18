@@ -3,8 +3,8 @@ import { schematic } from "./schematic.mjs";
 import { action, cap, connections, escape, isStorage, photoTools, pinTip, portCard, slotCard, tone } from "./hardware.mjs";
 
 export const compactMap = matchMedia("(width < 56rem), (pointer: coarse)");
-const filters = ["All", "Storage & M.2", "Core & PCIe", "Headers"];
-const category = part => isStorage(part) ? 1 : ["cpu", "ram", "pcie"].includes(part.kind) ? 2 : 3;
+const filters = ["All", "Storage & M.2", "Core & PCIe", "Cooling", "Headers"];
+const category = part => isStorage(part) ? 1 : ["cpu", "ram", "pcie"].includes(part.kind) ? 2 : part.kind === "fan_header" ? 3 : 4;
 
 export function pinState() {
   return { selected: null, filter: 0, editing: false, edits: new Map(), undoStack: [], redoStack: [] };
@@ -156,7 +156,7 @@ export function pinmap(root, s, maps, rear, changed, update) {
         ${showLayout ? action("Save layout", "save", "", 'data-sd-tip="Save positions on both maps"') + action("Reset layout", "reset", "", 'data-sd-tip="Restore default positions on both maps"') : ""}
         ${action("Rescan", "rescan", "", 'data-sd-tip="Check for hardware changes"')}
       </div>
-      ${photoTools(s, key, rear ? "rear I/O" : "board")}
+      ${photoTools(s, key, rear ? `${s.board.product} rear I/O` : s.board.product)}
     </div>
     ${state.editing ? '<p class="sd-muted">Drag pins or use arrow keys to move. Drag a corner or use Alt + arrows to resize. Saving applies to both maps.</p>' : ""}`);
   const figure = root.querySelector(".sd-pinmap");

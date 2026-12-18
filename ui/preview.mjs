@@ -1,3 +1,4 @@
+import { toast } from "./signal/signal.js";
 import { drawing, schematic } from "./schematic.mjs";
 
 const GiB = 2 ** 30;
@@ -21,6 +22,75 @@ function port(id, label, kind, area, controller, devices = [], extras = []) {
     status: devices.length ? "populated" : "empty", photoKeys: devices.map(d => d.photoKey).filter(Boolean) };
 }
 
+function readings(storage) {
+  const timestampMs = Date.now();
+  const load = Math.round(31 + 19 * Math.sin(timestampMs / 4200));
+  const rpm = 750 + load * 8;
+  const temp = 40 + Math.round(load / 3);
+  const sensorSources = ["HWiNFO64", "NVIDIA NVML", "Windows System"];
+  const sensors = [
+    ["Motherboard", "CPU Fan", rpm, "RPM", "fan_rpm", "cpu-fan"],
+    ["Motherboard", "Pump", 2450, "RPM", "fan_rpm", "pump"],
+    ["Motherboard", "Coolant", 32, "°C", "temperature", "probe"],
+    ["Motherboard", "CPU core", 1.24, "V", "voltage"],
+    [gpu, "GPU Core", temp, "°C", "temperature"],
+    [gpu, "GPU Fan", 31, "%", "fan_pct"],
+    [gpu, "GPU Power", 67 + load, "W", "power"],
+    [gpu, "GPU Core Clock", 2205, "MHz", "clock"],
+    [gpu, "GPU Load", load, "%", "load"],
+  ].map(([group, label, value, unit, kind, headerId]) => ({ group, label, value, unit, kind, headerId, source: sensorSources[Number(group === gpu)] }));
+  return {
+    timestampMs, cpuUsagePct: load, cpuFreqMhz: 4300 + load * 10, uptimeSecs: 188000 + Math.floor(timestampMs / 1000) % 86400,
+    memoryUsedBytes: 24 * GiB, memoryTotalBytes: 64 * GiB, memoryUsedPct: 37.5,
+    gpu: { name: gpu, tempC: temp, fanPct: 31, powerWatts: 67 + load, powerLimitWatts: 600, clockMhz: 2205, memClockMhz: 14001,
+      vramUsedBytes: 8 * GiB, vramTotalBytes: 32 * GiB, utilPct: load },
+    network: { adapterName: "Ethernet", linkSpeedMbps: 10000, rxBytesPerSec: load * 50000, txBytesPerSec: load * 12000 },
+    storageUsedBytes: storage.reduce((sum, d) => sum + (d.usedBytes ?? 0), 0),
+    storageTotalBytes: storage.reduce((sum, d) => sum + d.sizeBytes, 0), storageDriveCount: storage.length, warningCount: 1,
+    sensors, sensorSources, hottestTempC: temp, hottestLabel: "GPU Core", liveFanCount: 3,
+  };
+}
+
+function boardDetails(storage) {
+  const telemetry = readings(storage);
+  const boardHeaders = [
+    ["cpu-fan", "CPU_FAN", "fan", "CPU fan", "cooling-top", "Radiator"],
+    ["cpu-opt", "CPU_OPT", "fan", "Optional CPU fan", "cooling-top"],
+    ["pump", "W_PUMP+", "pump", "Water pump", "cooling-right"],
+    ["probe", "T_SENSOR", "thermal_sensor", "Thermal probe", "cooling-right"],
+    ["usb", "USB_1213", "usb", "USB 2.0", "usb-1213", "Corsair iCUE LINK"],
+    ["audio", "F_AUDIO", "audio", "Front audio", "front-panel"],
+    ["panel", "F_PANEL", "front_panel", "Front panel", "front-panel"],
+    ...[1, 2, 3, 4].map(i => [`argb-${i}`, `ADD_GEN2_${i}`, "rgb", "5V Addressable RGB", "argb"]),
+  ].map(([id, designator, kind, categoryLabel, slotId, connectedSummary]) => ({ id, designator, kind, categoryLabel, slotId, connectedSummary }));
+  const cooling = {
+    headers: boardHeaders.filter(h => ["fan", "pump", "thermal_sensor"].includes(h.kind)),
+    rgbHeaders: boardHeaders.filter(h => h.kind === "rgb"), sensorSources: telemetry.sensorSources,
+    controllers: [
+      { name: "iCUE LINK", vendor: "Corsair", kind: "fan_controller", bus: "USB", location: "Port 5", photoKey: "hub", headerSlotId: "usb-1213", software: "iCUE" },
+      { name: display, vendor: "Corsair", kind: "lcd_display", bus: "USB", location: "Port 3", photoKey: "edge", software: "iCUE" },
+    ],
+    activeSoftware: ["iCUE", "HWiNFO64"],
+  };
+  const systems = {
+    internalHeaders: boardHeaders,
+    pcieDevices: [
+      { category: "Graphics", name: gpu, bus: 1, vendorId: "10DE", deviceId: "2B85", linkSummary: "PCIe 5.0 x8", slotId: "pciex16-1" },
+      { category: "Storage", name: disk, bus: 2, vendorId: "144D", deviceId: "A80D", linkSummary: "PCIe 5.0 x4", slotId: "m-2-1" },
+      { category: "Network", name: "Marvell AQtion", bus: 11, vendorId: "1D6A", deviceId: "14C0", linkSummary: "PCIe 4.0 x2" },
+    ],
+    audio: {
+      controllers: [{ name: "Yeti", manufacturer: "Blue", bus: "USB", status: "OK", photoKey: "yeti" },
+        { name: "Realtek USB Audio", manufacturer: "Realtek", bus: "USB", status: "OK" }],
+      endpoints: ["Speakers (Realtek)", "Microphone (Yeti)"], frontHeader: "F_AUDIO",
+    },
+    firmware: { biosVendor: "American Megatrends", biosVersion: "1605", biosDate: "06/15/2026", smbiosVersion: "3.6",
+      chassisType: "Desktop", secureBoot: true, tpmPresent: true, tpmName: "Trusted Platform Module 2.0", vbsEnabled: true, powerPlan: "Balanced" },
+    power: { acOnline: true, upsDevices: [{ name: "PR1500LCD", vendor: "CyberPower", detail: "1500 VA", photoKey: "ups" }] },
+  };
+  return { telemetry, boardHeaders, cooling, systems };
+}
+
 function inventory() {
   const now = Date.now();
   const slots = [
@@ -36,6 +106,10 @@ function inventory() {
     slot("usb-1213", "USB_1213", "usb_header", [55.2, 95, 6.2, 4.2], "Corsair iCUE LINK", "hub"),
     slot("slimsas", "SLIMSAS", "slimsas", [62.8, 93.8, 5.4, 4.8]),
     slot("usb-1415", "USB_1415", "usb_header", [69.8, 95, 6.2, 4.2]),
+    { ...slot("cooling-top", "CPU fans", "fan_header", [40, 4, 18, 5]), status: "onboard" },
+    { ...slot("cooling-right", "Pump & probe", "fan_header", [87, 59, 10, 6]), status: "onboard" },
+    { ...slot("argb", "ARGB", "rgb_header", [78, 94, 10, 5]), status: "onboard" },
+    { ...slot("front-panel", "Front panel", "usb_header", [90, 94, 9, 5]), status: "onboard" },
     { ...slot("lcd", "5″ LCD", "lcd", [3, 7, 25, 45]), status: "onboard" },
   ];
   const monitors = [
@@ -87,7 +161,7 @@ function inventory() {
       { displayName: gpu, slotId: "pciex16-1", linkGenCurrent: 5, linkWidthCurrent: 8, linkWidthMax: 16, photoKey: "gpu" },
       { displayName: integrated, isIntegrated: true, photoKey: "cpu" },
     ],
-    storage, slots, rearPorts, monitors, usbControllers,
+    storage, slots, rearPorts, monitors, usbControllers, ...boardDetails(storage),
     network: [
       { name: "Ethernet", description: "Marvell AQtion", linkSpeedMbps: 10000, status: "up" },
       { name: "Ethernet 2", description: "Realtek 5G", linkSpeedMbps: 0, status: "disabled" },
@@ -122,14 +196,33 @@ function illustration(key) {
 export function previewRig(change) {
   const s = inventory();
   const { slots, rearPorts, layoutMeta } = structuredClone(s);
-  const keys = ["board", "rear", "cpu", "gpu", "ram", "ssd", "wd", "sata", "crucial", "alienware", "edge", "hub", "mouse", "keyboard"];
+  const keys = ["board", "rear", "cpu", "gpu", "ram", "ssd", "wd", "sata", "crucial", "alienware", "edge", "hub", "mouse", "keyboard", "yeti", "ups"];
   function photo(key) {
     const url = key === "board" ? schematic(slots, false) : key === "rear" ? schematic(rearPorts, true) : illustration(key);
-    return { status: "cached", url };
+    return { status: "cached", url, productUrl: s.photos?.[key]?.productUrl ?? null };
   }
   s.photos = Object.fromEntries(keys.map(key => [key, photo(key)]));
-  return async (command, { key, layout, bytes }) => {
+  s.photos.gpu.productUrl = "https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/";
+  s.photos.hub.productUrl = "https://www.corsair.com/us/en/s/icue-link";
+  function https(url) {
+    if (new URL(url).protocol !== "https:") throw new Error("Use an HTTPS URL.");
+    return url;
+  }
+  return async (command, { key, layout, bytes, url, productUrl }) => {
     switch (command) {
+      case "get_telemetry": return s.telemetry = readings(s.storage);
+      case "set_product_link":
+        s.photos[key].productUrl = url == null ? null : https(url);
+        return s.photos[key];
+      case "open_product_link": return toast(`Preview · ${https(url)}`);
+      case "set_photo_from_url": {
+        const page = new URL(https(url));
+        if (!/\.(png|jpe?g|webp)$/i.test(page.pathname)) {
+          s.photos[key].productUrl = url;
+          throw new Error("Product link saved. Preview mode needs a direct image URL or a local image.");
+        }
+        return s.photos[key] = { ...photo(key), manual: true, sourceUrl: url };
+      }
       case "get_snapshot":
         for (const [id, asset] of Object.entries(s.photos)) {
           if (asset.status === "cached" && !asset.manual) s.photos[id] = photo(id);
@@ -159,6 +252,7 @@ export function previewRig(change) {
         break;
       case "refresh_part_photo": return s.photos[key] = photo(key);
       case "set_custom_photo": {
+        const link = productUrl ? https(productUrl) : s.photos[key].productUrl;
         const blob = new Blob([new Uint8Array(bytes)]);
         const bitmap = await createImageBitmap(blob);
         const { width, height } = bitmap;
@@ -170,7 +264,7 @@ export function previewRig(change) {
           reader.onerror = () => reject(reader.error);
           reader.readAsDataURL(blob);
         });
-        return s.photos[key] = { status: "cached", url, manual: true, width, height };
+        return s.photos[key] = { status: "cached", url, manual: true, productUrl: link, width, height };
       }
       default: throw new Error("Unknown preview action");
     }

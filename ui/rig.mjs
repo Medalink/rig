@@ -1,11 +1,16 @@
 import { toast } from "./signal/signal.js";
-import { connect, invoke, preview, upload } from "./rig-ipc.mjs";
+import { cooling, updateCooling, updateHeaders } from "./cooling.mjs";
+import { systems, updateSystems } from "./systems.mjs";
+import { mediaDialog } from "./media-dialog.mjs";
+import { statusBar } from "./navigation.mjs";
+import { connect, invoke, preview } from "./rig-ipc.mjs";
 import { action, escape, live, storage, summary } from "./hardware.mjs";
 import { changePin, compactMap, inspector, layout, mapShell, pinmap, pinState, restorePins } from "./maps.mjs";
 
 const element = id => document.getElementById(id);
 const root = element("hardware");
 const maps = { board: pinState(), "rear-io": pinState() };
+const views = { cooling, systems, storage, live };
 const changed = new Map();
 const pending = new Set();
 const markup = new WeakMap();
@@ -70,6 +75,19 @@ function update(selector, html) {
   if (index >= 0) buttons()[index]?.focus({ preventScroll: true });
 }
 
+function updateReadings() {
+  statusBar(snapshot);
+  updateHeaders(root, snapshot);
+  if (renderedPage === "cooling") updateCooling(root, snapshot);
+  if (renderedPage === "systems") updateSystems(root, snapshot);
+}
+
+function telemetry(reading) {
+  if (!snapshot || reading.timestampMs <= snapshot.telemetry.timestampMs) return;
+  snapshot.telemetry = reading;
+  updateReadings();
+}
+
 function render() {
   if (!snapshot || dragging) return;
   const s = snapshot;
@@ -84,9 +102,10 @@ function render() {
     if (!rear) update("#summary", summary(s));
     pinmap(root, s, maps, rear, changed, update);
   } else {
-    update(null, page === "storage" ? storage(s) : page === "live" ? live(s) : "");
+    update(null, views[page]?.(s) ?? "");
   }
   renderedPage = page;
+  updateReadings();
   busy();
   if (reveal) {
     reveal = false;
@@ -108,6 +127,7 @@ function receive(next) {
     maps.board = pinState();
     maps["rear-io"] = pinState();
   }
+  if (snapshot && snapshot.telemetry.timestampMs > next.telemetry.timestampMs) next.telemetry = snapshot.telemetry;
   snapshot = next;
   render();
 }
@@ -121,6 +141,7 @@ function select(id) {
   markup.delete(root.querySelector(".sd-pinmap-layer"));
   markup.delete(element("shortcuts"));
   update("#inspector", inspector(snapshot, state, page === "rear-io"));
+  updateHeaders(root, snapshot);
   element("inspector").scrollTop = 0;
   busy();
 }
@@ -192,18 +213,7 @@ function confirmAction(label, detail) {
   });
 }
 
-function filePicker() {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = "image/jpeg,image/png,image/webp";
-  return new Promise(resolve => {
-    input.onchange = () => resolve(input.files[0]);
-    input.oncancel = () => resolve();
-    input.click();
-  });
-}
-
-async function perform(name, key) {
+async function perform(name, key, part) {
   const state = maps[page];
   switch (name) {
     case "retry": return boot();
@@ -251,13 +261,8 @@ async function perform(name, key) {
       toast(result.status === "cached" ? "Photo refreshed" : "No photo found. You can upload one.");
       break;
     }
-    case "upload": {
-      const file = await filePicker();
-      if (!file) return;
-      await upload(key, file);
-      toast("Photo uploaded");
-      break;
-    }
+    case "media": return mediaDialog(snapshot, key, part, receive);
+    case "open-link": return invoke("open_product_link", { url: key });
     case "clear":
       if (!await confirmAction("Clear photo cache", "This deletes cached photos, including your uploads, from Rig.")) return;
       await invoke("clear_photo_cache");
@@ -271,11 +276,11 @@ async function activate(event) {
   const button = event.target.closest("[data-action]");
   if (!button) return;
   const id = controlKey(button);
-  const waits = ["rescan", "save", "lookup", "refetch", "upload", "clear", "reset"].includes(button.dataset.action);
+  const waits = ["rescan", "save", "lookup", "refetch", "clear", "reset"].includes(button.dataset.action);
   if (pending.has(id)) return;
   if (waits) pending.add(id);
   try {
-    const task = perform(button.dataset.action, button.dataset.key);
+    const task = perform(button.dataset.action, button.dataset.key, button.dataset.part);
     if (waits) busy();
     await task;
   } catch (error) {
@@ -289,7 +294,7 @@ async function activate(event) {
 async function boot() {
   busy();
   try {
-    await connect(receive, hardwareChange);
+    await connect(receive, hardwareChange, telemetry);
   } catch (error) {
     root.removeAttribute("aria-busy");
     root.innerHTML = `<div class="sd-banner" data-tone="warning" role="alert">
@@ -308,6 +313,7 @@ export function startRig(navigate) {
     else render();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   root.addEventListener("click", activate);
+  document.querySelector(".sd-statusbar-icons").addEventListener("click", activate);
   element("cache-actions").addEventListener("click", activate);
   navigate(next => {
     page = next;

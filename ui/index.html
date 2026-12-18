@@ -59,6 +59,10 @@
           <svg class="sd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3zM7 7h7v7H7zM17 7v7M7 17h10"/></svg>
           <span>Board</span>
         </a>
+        <a class="sd-rail-item" href="#cooling">
+          <svg class="sd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M10 12C4 6 10 1 15 3l-2 7m1 2c6 6 0 11-5 9l2-7m1 0C6 20 1 14 3 9l7 2m2-1c6-6 11 0 9 5l-7-2"/></svg>
+          <span>Cooling</span>
+        </a>
         <a class="sd-rail-item" href="#storage">
           <svg class="sd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h18v6H3zM3 14l3-10h12l3 10M7 17h1m3 0h1"/></svg>
           <span>Storage</span>
@@ -66,6 +70,10 @@
         <a class="sd-rail-item" href="#rear-io">
           <svg class="sd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h20v14H2zM6 9h5v6H6zM15 10h3m-3 4h3"/></svg>
           <span>Rear I/O</span>
+        </a>
+        <a class="sd-rail-item" href="#systems">
+          <svg class="sd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg>
+          <span>Systems</span>
         </a>
         <a class="sd-rail-item" href="#live">
           <svg class="sd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
@@ -137,28 +145,34 @@
       </div>
     </main>
     <footer class="sd-statusbar sd-shell-status" data-cells aria-label="Status">
-      <a class="sd-statusbar-cell" href="#settings">
-        <span class="sd-spark" aria-hidden="true" data-tone="accent" id="bar-spark" data-min="0" data-max="120" data-values=""></span>
-        <b id="bar-status">Loading…</b>
-        <span data-extra id="bar-fps">-- fps</span>
+      <a class="sd-statusbar-cell" href="#systems" data-sd-tip="CPU usage, clock speed and memory in use">
+        <span class="sd-spark" aria-hidden="true" data-tone="accent" id="bar-cpu-spark" data-min="0" data-max="100" data-values=""></span>
+        <b id="bar-cpu">CPU --%</b>
+        <span data-extra id="bar-ram">-- GHz · RAM --/-- GiB</span>
       </a>
-      <a class="sd-statusbar-cell" href="#settings" data-hide="44">
-        <span class="sd-bars" aria-hidden="true" id="bar-bars">
+      <a class="sd-statusbar-cell" href="#cooling" data-hide="44" data-sd-tip="CPU, RAM, GPU load, GPU temperature and fan speed">
+        <span class="sd-bars" aria-hidden="true" id="bar-thermal-bars">
           <span></span><span></span><span></span><span></span><span></span>
         </span>
-        <span id="bar-section">Board</span>
+        <b id="bar-gpu">GPU --</b>
+        <span data-extra id="bar-gpu-extra"></span>
       </a>
-      <a class="sd-statusbar-cell" href="#releases" data-grow data-hide="60">
-        <span class="sd-shares" role="img" id="bar-shares" aria-label="Progress toward 60 fps">
-          <i id="bar-share-used"></i><i id="bar-share-headroom" data-tone="success"></i><i id="bar-share-idle" data-quiet></i>
+      <a class="sd-statusbar-cell" href="#storage" data-grow data-hide="60" data-sd-tip="Drive usage and hardware alerts">
+        <span class="sd-shares" role="img" id="bar-storage-shares" aria-label="Storage usage">
+          <i></i><i data-quiet></i>
         </span>
-        <b id="bar-share-label">--% of 60 fps</b>
+        <b id="bar-storage-label">-- drives · -- / -- TiB</b>
       </a>
-      <span class="sd-statusbar-cell" data-hide="60">
-        <span data-tone="accent" id="bar-surface"></span>
-        <span data-tone="extra" id="bar-version"></span>
-      </span>
+      <a class="sd-statusbar-cell" href="#rear-io" data-hide="60" data-sd-tip="Network link, download and upload rates">
+        <b id="bar-net-name">--</b>
+        <span data-tone="accent" id="bar-net-rate">Idle</span>
+      </a>
       <div class="sd-statusbar-cell sd-statusbar-icons">
+        <button type="button" class="sd-btn sd-btn-ghost sd-btn-icon sd-btn-sm" data-action="rescan" aria-label="Rescan hardware" data-sd-tip="Rescan hardware">
+          <span class="sd-statusbar-glyph">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 5V2h3m6 0h3v3M2 11v3h3m6 0h3v-3M2 8h12"/></svg>
+          </span>
+        </button>
         <button type="button" class="sd-btn sd-btn-ghost sd-btn-icon sd-btn-sm" id="bar-check" aria-label="Check for updates">
           <span class="sd-statusbar-glyph" id="bar-update-glyph" data-tone="success">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 6a5.75 5.75 0 1 0 0 4M10 6h3.5V2.5"/></svg>

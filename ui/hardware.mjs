@@ -10,13 +10,13 @@ const tones = { populated: "success", onboard: "accent", shared_lanes: "warning"
 export const tone = status => tones[status] ? `data-tone="${tones[status]}"` : "";
 export const badge = status => `<span class="sd-badge" ${tone(status)}>${escape(cap(status))}</span>`;
 export const isStorage = slot => ["dimm2", "m2", "sata", "slimsas"].includes(slot.kind);
-const muted = text => text ? `<p class="sd-muted">${escape(text)}</p>` : "";
-const title = text => `<h3 class="sd-region-title">${escape(text)}</h3>`;
-const empty = text => `<p class="sd-empty">${escape(text)}</p>`;
+export const muted = text => text ? `<p class="sd-muted">${escape(text)}</p>` : "";
+export const title = text => `<h3 class="sd-region-title">${escape(text)}</h3>`;
+export const empty = text => `<p class="sd-empty">${escape(text)}</p>`;
 const head = part => `<div class="sd-split">${title(part.label)}${badge(part.status)}</div>`;
-const card = body => `<article class="sd-card"><div class="sd-card-body sd-stack" style="--gap:12px">${body}</div></article>`;
-const grid = cards => `<div class="sd-grid" style="--min:21rem">${cards.join("")}</div>`;
-const region = (label, body) => `<section class="sd-region"><h2 class="sd-title">${label}</h2>${body}</section>`;
+export const card = body => `<article class="sd-card"><div class="sd-card-body sd-stack" style="--gap:12px">${body}</div></article>`;
+export const grid = cards => `<div class="sd-grid" style="--min:21rem">${cards.join("")}</div>`;
+export const region = (label, body) => `<section class="sd-region"><h2 class="sd-title">${label}</h2>${body}</section>`;
 const gigabytes = bytes => bytes ? `${bytes / 2 ** 30} GB` : "";
 
 function capacity(bytes) {
@@ -41,20 +41,33 @@ export function showSlot(s, id, label = "Show slot") {
 
 export function photoTools(s, key, target = "") {
   if (!Object.hasOwn(s.photos, key)) return "";
-  const busy = s.photos[key].status === "fetching";
-  const missing = !assetUrl(s, key);
+  const { status, productUrl } = s.photos[key];
   return `<div class="sd-cluster">
-    ${busy ? '<span class="sd-muted" role="status">Fetching photo…</span>' : action("Refetch photo", "refetch", key)}
-    ${action(target && missing ? `Upload ${target} photo` : "Upload photo", "upload", key)}
+    ${action("Set photo / link", "media", key, `aria-haspopup="dialog" data-part="${escape(target)}"`)}
+    ${productUrl ? action("Product page", "open-link", productUrl, 'data-sd-tip="Open saved product page in browser"') : ""}
+    ${status === "fetching" ? '<span class="sd-muted" role="status">Fetching photo…</span>' : action("Refetch", "refetch", key)}
   </div>`;
 }
 
-function photo(s, key, name) {
-  if (!key || !Object.hasOwn(s.photos, key)) return "";
+export function photoImage(s, key, name) {
   const url = assetUrl(s, key);
-  const image = url ? `<img class="sd-pinmap-img" alt="${escape(name)}" src="${escape(url)}" style="object-fit:contain;max-height:180px" width="${s.photos[key].width || 320}" height="${s.photos[key].height || 160}">`
-    : s.photos[key].status === "fetching" ? "" : muted("Photo unavailable");
-  return `<div class="sd-stack" style="--gap:8px">${image}${photoTools(s, key)}</div>`;
+  if (!url) return s.photos[key]?.status === "fetching" ? "" : muted("Photo unavailable");
+  return `<img class="sd-pinmap-img" alt="${escape(name)}" src="${escape(url)}" style="object-fit:contain;max-height:180px" width="${s.photos[key].width || 320}" height="${s.photos[key].height || 160}">`;
+}
+
+export function photo(s, key, name) {
+  if (!key || !Object.hasOwn(s.photos, key)) return "";
+  return `<div class="sd-stack" style="--gap:8px">${photoImage(s, key, name)}${photoTools(s, key, name)}</div>`;
+}
+
+export function headerReading(h, fallback = "") {
+  return `<span class="sd-num" data-header="${escape(h.id)}" data-fallback="${escape(fallback)}"></span>`;
+}
+
+function mappedHeaders(s, slot) {
+  if (!["fan_header", "rgb_header", "usb_header"].includes(slot.kind) && slot.id !== "front-panel") return "";
+  return s.boardHeaders.filter(h => h.slotId === slot.id).map(h =>
+    `<div class="sd-split"><div><b>${escape(h.designator)}</b>${muted(h.categoryLabel)}</div>${headerReading(h)}</div>`).join("");
 }
 
 function modules(s) {
@@ -123,11 +136,13 @@ export function slotCard(s, slot, show = false) {
   if (slot.kind === "ram") for (const m of s.memory.slots) if (m.populated) keys.add(m.photoKey);
   for (const d of drives) keys.delete(d.photoKey);
   const gpu = s.gpus.find(g => g.slotId === slot.id);
+  const headers = mappedHeaders(s, slot);
   const detail = slot.kind === "cpu" ? join(slot.detail || `${s.cpu.cores} cores / ${s.cpu.threads} threads`, s.cpu.maxMhz && `${s.cpu.maxMhz} MHz`) : slot.detail;
   return card(`${head(slot)}
     ${!drives.length && slot.partTitle ? title(slot.partTitle) : ""}
     ${muted(join(gpu ? link(gpu) : drives.length && slot.kind !== "sata" ? "" : slot.busSummary, !drives.length && slot.partSubtitle))}
-    ${slot.kind === "ram" ? modules(s) : muted(detail)}
+    ${slot.kind === "ram" ? modules(s) : headers && ["fan_header", "rgb_header"].includes(slot.kind) ? "" : muted(detail)}
+    ${headers}
     ${slot.status === "empty" ? muted("No device detected") : ""}
     ${[...keys].map(key => {
       const device = slot.kind === "usb_header" && s.usbControllers.flatMap(g => g.devices).find(d => d.photoKey === key);
@@ -148,6 +163,23 @@ export function portCard(s, port) {
     ${muted(join(`${s.rearPorts.filter(p => p.status === "populated").length} populated groups`, `${s.monitors.length} displays`, `${s.usbControllers.reduce((n, group) => n + group.devices.length, 0)} USB devices`))}`);
 }
 
+export function updateStats(root, stats) {
+  root.querySelectorAll(".sd-stat").forEach((stat, i) => {
+    const [, value, detail] = stats[i];
+    const main = stat.querySelector(".sd-stat-value");
+    const sub = stat.querySelector(".sd-stat-sub");
+    if (main.textContent !== (value || "Unknown")) main.textContent = value || "Unknown";
+    if (sub.textContent !== detail) sub.textContent = detail;
+  });
+}
+
+export function statsGrid(stats) {
+  return `<div class="sd-grid" style="--min:max(10rem,22%)">
+    ${stats.map(([label, value, detail]) => `<div class="sd-stat sd-stat-sm">
+      <span class="sd-stat-label">${escape(label)}</span><span class="sd-stat-value">${escape(value || "Unknown")}</span>
+      <span class="sd-stat-sub">${escape(detail)}</span></div>`).join("")}</div>`;
+}
+
 export function summary(s) {
   const gpu = s.gpus.find(g => !g.isIntegrated) ?? s.gpus[0];
   const speed = s.memory.slots.find(m => m.populated && m.configuredMt)?.configuredMt;
@@ -163,10 +195,7 @@ export function summary(s) {
       join("Open", `${open("m2") + open("dimm2")} M.2`, `${open("pcie")} PCIe`, openSata != null && `${openSata} SATA`)],
   ];
   return `<section class="sd-region" aria-label="System summary">
-    <div class="sd-grid" style="--min:max(10rem,22%)">
-    ${stats.map(([label, value, detail]) => `<div class="sd-stat sd-stat-sm">
-      <span class="sd-stat-label">${escape(label)}</span><span class="sd-stat-value">${escape(value || "Unknown")}</span>
-      <span class="sd-stat-sub">${escape(detail)}</span></div>`).join("")}</div>
+    ${statsGrid(stats)}
     ${s.alerts.length ? `<div class="sd-stack" style="--gap:8px">${s.alerts.map(a => `<div class="sd-banner" data-tone="${a.severity === "warning" ? "warning" : "pending"}">
       <b>${escape(a.title)}</b><span>${escape(a.detail)}</span>
       <div class="sd-banner-actions">${showSlot(s, a.slotId)}</div></div>`).join("")}</div>` : ""}
@@ -189,11 +218,11 @@ export function storage(s) {
   return region("Storage and M.2 slots", grid(drives)) + region("Core components and GPU outputs", grid(components));
 }
 
-function devicePath(value) {
+export function devicePath(value) {
   return escape(value).replaceAll("#", "#<wbr>").replaceAll(")", ")<wbr>").replaceAll(String.fromCharCode(92), String.fromCharCode(92) + "<wbr>");
 }
 
-function table(label, headers, rows) {
+export function table(label, headers, rows) {
   return `<div class="sd-table-wrap"><table class="sd-table" data-stack aria-label="${escape(label)}">
     <thead><tr>${headers.map(h => `<th scope="col">${h}</th>`).join("")}</tr></thead>
     <tbody>${rows.map(row => `<tr>${row.map((value, i) => `<td data-label="${headers[i]}">${value}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
