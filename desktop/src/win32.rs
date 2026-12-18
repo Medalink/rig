@@ -50,6 +50,7 @@ pub struct Device {
     pub location: String,
     pub path: String,
     pub driver: String,
+    pub driver_key: String,
     pub bus: Option<u32>,
     pub address: Option<u32>,
     pub speed: Option<u32>,
@@ -105,7 +106,9 @@ pub fn devices() -> Vec<Device> {
         let string = |key: &prop::DEVPROPKEY| {
             decode(
                 &property(key)
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|b| u16::from_le_bytes([b[0], b[1]]))
                     .collect::<Vec<_>>(),
             )
@@ -153,6 +156,7 @@ pub fn devices() -> Vec<Device> {
             location: string(&prop::DEVPKEY_Device_LocationInfo),
             path: string(&prop::DEVPKEY_Device_LocationPaths),
             driver: string(&prop::DEVPKEY_Device_DriverVersion),
+            driver_key: string(&prop::DEVPKEY_Device_Driver),
             bus: number(&prop::DEVPKEY_Device_BusNumber),
             address: number(&prop::DEVPKEY_Device_Address),
             speed: link(&pci::DEVPKEY_PciDevice_CurrentLinkSpeed),
@@ -166,6 +170,40 @@ pub fn devices() -> Vec<Device> {
     // SAFETY: list is still owned by this function and no device references escape it.
     unsafe { di::SetupDiDestroyDeviceInfoList(list) };
     result
+}
+
+pub fn gpu_details(d: &Device) -> (Option<u64>, String) {
+    if d.driver_key.is_empty() {
+        return (None, String::new());
+    }
+    let path = [
+        "SYSTEM",
+        "CurrentControlSet",
+        "Control",
+        "Class",
+        &d.driver_key,
+    ]
+    .join(&char::from(92).to_string());
+    let vram = registry(&path, "HardwareInformation.qwMemorySize")
+        .try_into()
+        .ok()
+        .map(u64::from_le_bytes)
+        .or_else(|| {
+            registry(&path, "HardwareInformation.MemorySize")
+                .try_into()
+                .ok()
+                .map(u32::from_le_bytes)
+                .map(u64::from)
+        })
+        .filter(|n| *n > 0);
+    let bios = registry(&path, "HardwareInformation.BiosString");
+    let utf16 = bios
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect::<Vec<_>>();
+    (vram, decode(&utf16))
 }
 
 pub fn registry(key: &str, value: &str) -> Vec<u8> {
@@ -351,7 +389,9 @@ pub fn disk(dev: &Device) -> Option<(StorageDrive, Option<u8>)> {
     for entry in layout
         .get(offset..)
         .unwrap_or_default()
-        .chunks_exact(size_of::<io::PARTITION_INFORMATION_EX>())
+        .as_chunks::<{ size_of::<io::PARTITION_INFORMATION_EX>() }>()
+        .0
+        .iter()
         .take(word(&layout, 4).unwrap_or_default() as usize)
     {
         let size = long(entry, 16);

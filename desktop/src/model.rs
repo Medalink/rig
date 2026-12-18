@@ -313,6 +313,8 @@ pub struct SlotRect {
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MonitorInfo {
+    #[serde(skip)]
+    pub instance_id: String,
     pub manufacturer: String,
     pub model: String,
     pub serial: String,
@@ -388,6 +390,8 @@ pub struct PhotoAsset {
     pub width: u32,
     pub height: u32,
     pub manual: bool,
+    pub crop: Option<SlotRect>,
+    pub webview_url: Option<String>,
 }
 
 pub fn slug(name: &str) -> String {

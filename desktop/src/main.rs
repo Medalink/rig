@@ -4,7 +4,9 @@
 mod firmware;
 mod layouts;
 mod model;
+mod photos;
 mod scanner;
+mod watcher;
 #[allow(unsafe_code, reason = "Win32 APIs require pointer-based FFI")]
 mod win32;
 
@@ -90,7 +92,24 @@ fn main() -> tauri::Result<()> {
         let path = args
             .next()
             .ok_or_else(|| std::io::Error::other("Missing output path"))?;
-        let snapshot = tauri::async_runtime::block_on(scanner::scan());
+        let mut snapshot = tauri::async_runtime::block_on(scanner::scan());
+        if args.next().as_deref() == Some(std::ffi::OsStr::new("--lookup-photos")) {
+            let client =
+                photos::client().ok_or_else(|| std::io::Error::other("HTTPS unavailable"))?;
+            for key in args.filter_map(|v| v.into_string().ok()) {
+                let asset = snapshot
+                    .photos
+                    .get_mut(&key)
+                    .ok_or_else(|| std::io::Error::other("Unknown photo key"))?;
+                if asset.status == model::PhotoStatus::Missing
+                    && let Some((bytes, url)) =
+                        tauri::async_runtime::block_on(photos::lookup(&client, &key))
+                {
+                    *asset =
+                        photos::store(&key, &bytes, Some(url)).map_err(std::io::Error::other)?;
+                }
+            }
+        }
         let json = serde_json::to_vec_pretty(&snapshot).map_err(std::io::Error::other)?;
         std::fs::write(path, json)?;
         return Ok(());
@@ -101,17 +120,32 @@ fn main() -> tauri::Result<()> {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     builder
+        .register_uri_scheme_protocol("rig-photo", |_, request| {
+            photos::serve(request.uri().path())
+        })
+        .manage(watcher::Live::new(tauri::async_runtime::block_on(
+            scanner::scan(),
+        )))
         .manage(Offer::default())
         .manage(runtime_stats::RuntimeMeter::for_current_process())
         .setup(|app| {
             window_frame::setup(app);
+            watcher::start(app.handle().clone())?;
             Ok(())
         })
         .on_window_event(window_frame::on_window_event)
         .invoke_handler(tauri::generate_handler![
             check_update,
             install_update,
-            runtime_stats::runtime_stats
+            runtime_stats::runtime_stats,
+            watcher::get_snapshot,
+            watcher::rescan_hardware,
+            watcher::lookup_photos,
+            watcher::refresh_part_photo,
+            watcher::set_custom_photo,
+            watcher::save_board_layout,
+            watcher::reset_board_layout,
+            watcher::clear_photo_cache
         ])
         .run(context)
 }

@@ -47,10 +47,11 @@ fn graphics(d: &Device) -> GpuInfo {
             && (dev == "13C0"
                 || d.name.contains("Radeon(TM) Graphics")
                 || d.name.contains("Radeon Graphics"));
+    let (memory, vbios) = win32::gpu_details(d);
     let vram_bytes = if ven == "10DE" && dev == "2B85" {
         Some(32u64 << 30)
     } else {
-        None
+        memory
     };
     GpuInfo {
         slot_id: None,
@@ -63,7 +64,7 @@ fn graphics(d: &Device) -> GpuInfo {
         subsys_id,
         vram_bytes,
         driver_version: d.driver.clone(),
-        vbios: String::new(),
+        vbios,
         link_gen_current: d.speed,
         link_gen_max: d.max_speed,
         link_width_current: d.width,
@@ -207,7 +208,9 @@ fn monitor(
         .unwrap_or_default();
     let descriptor = |tag| {
         edid.get(54..126)?
-            .chunks_exact(18)
+            .as_chunks::<18>()
+            .0
+            .iter()
             .find(|b| b[0] == 0 && b[1] == 0 && b[3] == tag)
             .map(|b| {
                 String::from_utf8_lossy(&b[5..])
@@ -232,6 +235,7 @@ fn monitor(
         output = Output::UsbC
     }
     MonitorInfo {
+        instance_id: d.id.clone(),
         manufacturer,
         photo_key: slug(&model),
         model,
@@ -244,10 +248,12 @@ fn monitor(
 
 fn usb(devices: &[Device], tree: &Tree<'_>) -> Vec<UsbControllerGroup> {
     let mut groups: Vec<UsbControllerGroup> = Vec::new();
-    for d in devices
-        .iter()
-        .filter(|d| d.id.starts_with("USB") && !d.id.contains("&MI_") && !d.id.contains("ROOT_HUB"))
-    {
+    for d in devices.iter().filter(|d| {
+        d.id.starts_with("USB")
+            && !d.id.contains("&MI_")
+            && !d.id.contains("ROOT_HUB")
+            && !d.name.contains("Virtual power coordination")
+    }) {
         let host = ancestors(d, tree).find(|n| n.id.starts_with("PCI"));
         let controller = host.map(|n| n.name.as_str()).unwrap_or_default();
         let name = match d.id.get(4..21) {
@@ -319,7 +325,7 @@ pub fn refresh_metrics(s: &mut RigSnapshot) {
     for d in &mut s.storage {
         d.drive_letters.clear();
         d.volume_labels.clear();
-        let (mut total, mut free) = (0, 0);
+        let (mut total, mut free) = (0u64, 0u64);
         for v in volumes.iter().filter(|v| v.disk == d.disk_number) {
             d.drive_letters.push(v.letter.clone());
             d.volume_labels.push(v.label.clone());
@@ -332,11 +338,19 @@ pub fn refresh_metrics(s: &mut RigSnapshot) {
                     code: "disk_full".into(),
                     title: format!("{} is {percent:.0}% full", v.letter),
                     detail: d.friendly_name.clone(),
-                    slot_id: d.slot_name.as_deref().map(slug),
+                    slot_id: d.slot_name.as_deref().map(|v| {
+                        if v.starts_with("DIMM.2") {
+                            "dimm2".into()
+                        } else if d.bus_type == Bus::Sata {
+                            "sata".into()
+                        } else {
+                            slug(v)
+                        }
+                    }),
                 })
             }
         }
-        let used: u64 = total - free;
+        let used = total.saturating_sub(free);
         d.used_bytes = (total > 0).then_some(used);
         d.free_bytes = (total > 0).then_some(free);
         d.used_percent = (total > 0).then(|| (100.0 * used as f64 / total as f64).round() as u8);
@@ -353,6 +367,15 @@ pub async fn scan() -> RigSnapshot {
     };
     let sockets = firmware::read(&mut s);
     let devices = win32::devices();
+    if devices.is_empty() || s.board.product.is_empty() {
+        s.alerts.push(HardwareAlert {
+            severity: Severity::Warning,
+            code: "incomplete_scan".into(),
+            title: "Hardware inventory incomplete".into(),
+            detail: "Firmware or Plug and Play data was unavailable.".into(),
+            slot_id: None,
+        });
+    }
     let tree: Tree<'_> = devices.iter().map(|d| (d.id.as_str(), d)).collect();
     s.physical_adapters = devices
         .iter()
@@ -385,6 +408,12 @@ pub async fn scan() -> RigSnapshot {
     }
     for dev in devices.iter().filter(|d| d.class == "DiskDrive") {
         let Some((mut disk, port)) = win32::disk(dev) else {
+            s.alerts.push(HardwareAlert {
+                code: "disk_unavailable".into(),
+                title: "Disk details unavailable".into(),
+                detail: dev.name.clone(),
+                ..Default::default()
+            });
             continue;
         };
         describe_disk(&mut disk);
@@ -434,6 +463,7 @@ pub async fn scan() -> RigSnapshot {
     s.usb_controllers = usb(&devices, &tree);
     refresh_metrics(&mut s);
     crate::layouts::populate(&mut s, &sockets);
+    crate::photos::initialize(&mut s);
     s.scan_duration_ms = start.elapsed().as_millis() as u64;
     s
 }

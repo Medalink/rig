@@ -220,13 +220,15 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
             slots.push(v)
         }
     }
-    if !expansion.iter().any(|v| v.kind == K::Pcie) && s.gpus.iter().any(|g| !g.is_integrated) {
+    if s.gpus
+        .iter()
+        .any(|g| !g.is_integrated && g.slot_id.is_none())
+    {
         expansion.push(slot("pcie", "PCIe", K::Pcie))
     }
-    if !expansion.iter().any(|v| v.kind == K::M2)
-        && s.storage
-            .iter()
-            .any(|d| d.bus_type == Bus::NVMe && d.slot_name.is_none())
+    if s.storage
+        .iter()
+        .any(|d| d.bus_type == Bus::NVMe && d.slot_name.is_none())
     {
         let mut v = slot("nvme", "NVMe", K::M2);
         v.note = Some("Firmware did not identify the physical socket.".into());
@@ -267,7 +269,13 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
         .filter(|g| g.kind == Controller::Internal)
     {
         for d in &g.devices {
-            populated(&mut usb, &d.name, &d.photo_key)
+            if !d.name.contains("Bluetooth")
+                && !d.name.contains("Motherboard")
+                && !d.name.contains("AURA")
+                && d.name != "USB Audio"
+            {
+                populated(&mut usb, &d.name, &d.photo_key)
+            }
         }
     }
     slots.push(usb);
@@ -297,7 +305,7 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
     for g in s.gpus.iter().filter(|g| !g.is_integrated) {
         if let Some(v) = slots
             .iter_mut()
-            .find(|v| g.slot_id.as_deref() == Some(&v.id) || v.id == "pcie")
+            .find(|v| g.slot_id.as_deref().unwrap_or("pcie") == v.id)
         {
             populated(v, &g.display_name, &g.photo_key);
             if let (Some(speed), Some(width)) = (g.link_gen_current, g.link_width_current) {
@@ -428,6 +436,19 @@ fn rear(s: &RigSnapshot) -> Vec<RearPort> {
                     }
                 }
             }
+        }
+        if kind == P::Wifi
+            && let Some(radio) = s
+                .usb_controllers
+                .iter()
+                .flat_map(|g| &g.devices)
+                .find(|v| v.name.contains("Bluetooth"))
+        {
+            port.devices.push(ConnectedDevice {
+                name: radio.name.clone(),
+                detail: "Bluetooth adapter present".into(),
+                photo_key: radio.photo_key.clone(),
+            });
         }
         if !port.devices.is_empty() {
             port.status = PortStatus::Populated;
