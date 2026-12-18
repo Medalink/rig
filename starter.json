@@ -31,11 +31,11 @@
     "tauri-build": "(Recommended) Approve Rig desktop Tauri app with tauri, tauri-build, tauri-plugin-updater, base64, minisign-verify, semver, serde, serde_json, sysinfo, tokio, reqwest, windows-sys, and public vendor/image photo lookups"
   },
   "signal": {
-    "tag": "v1.5.118",
-    "digest": "sha256:eb4cc1428772c46e03976b6340b055480c8c9fc1e8ce44508f51ecb39d5888b5",
+    "tag": "v1.5.119",
+    "digest": "sha256:37123d7d54208ef54f05417081330681318b506658e952837fb34373f86a8196",
     "files": {
       "LICENSE": "81c53e2075e31182e934adddb240dc5131e11acc1f6c04de5ba9fdec5e5cfef8",
-      "signal.js": "88e44127efba29cf0efc030e99f05904f33338f201944a3a1292a16b403fb5d8",
+      "signal.js": "da960ca9d42f91e0dec4e51f9c22f9dda513d487f3010c704732d27f3b4a1b0e",
       "fonts/OFL-Literata.txt": "0d9de9e1245e58b9041555a401e4f2638ddf4831f84422430f2bb22c2e08638b",
       "fonts/source-code-pro-600-latin-ext.woff2": "5af950e1451cb5d96f65b0f88c86b2351c838a96dd9d1fe0c3b1e541ecc90690",
       "fonts/leon-sans.woff2": "487685bb6df6bc573969d1b69836550148e79f50cbc80cd9060f06671f2a6039",
@@ -58,7 +58,7 @@
       "fonts/source-code-pro-600-latin.woff2": "0d1ec7219990cad29c487df2e1fc6651671fd5224daec191cae5f649824cb7bd",
       "fonts/literata-italic-latin.woff2": "270ca72991c5a6b98467ec1ac9f289c7ffa2a614f306879d0028d6bb2f7a0918",
       "fonts/source-code-pro-600-italic.woff2": "ed7db29b0c19c4de107e63f8e7c481000b83cd4e47c2541224e83293c9672158",
-      "signal.css": "848fd25900786715646f29baae506cdfb9cbd4d54545366aee921d74d7c8ffab"
+      "signal.css": "30d96e982536c7ce0ccde89ddb1351bd108fafa4bcbfad0c7ba56b1c31455aa5"
     }
   }
 }
