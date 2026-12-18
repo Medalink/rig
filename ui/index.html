@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en" data-theme="ink">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rig</title>
+  <link rel="stylesheet" href="./signal/signal.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <a class="sd-skip" href="#main">Skip to content</a>
+  <div class="sd-shell" data-phone-nav="bottom">
+    <div class="sd-titlebar" data-tauri-drag-region role="region" aria-label="Window">
+      <div class="sd-titlebar-start">
+        <svg class="sd-titlebar-mark" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 3h18v6H9v12H3zM12 12h9v9h-9z"/></svg>
+        <span class="sd-titlebar-brand"><b>Rig</b></span>
+      </div>
+      <div class="sd-titlebar-end">
+        <div class="sd-titlebar-telemetry" data-sd-telemetry="runtime_stats">
+          <button class="sd-titlebar-telemetry-trigger" type="button" aria-describedby="runtime-telemetry">
+            <span class="sd-titlebar-metric">CPU <b data-sd-t="cpu">--</b></span>
+            <span class="sd-titlebar-metric">MEM <b data-sd-t="mem">--</b></span>
+            <span class="sd-titlebar-metric">FPS <b data-sd-t="fps">--</b></span>
+          </button>
+          <div class="sd-titlebar-telemetry-card" id="runtime-telemetry" popover="manual" role="tooltip">
+            <dl>
+              <dt>CPU</dt><dd data-sd-t="cpu">--</dd>
+              <dt>Resident Memory</dt><dd data-sd-t="resident">--</dd>
+              <dt>Virtual Memory</dt><dd data-sd-t="virtual">--</dd>
+              <dt>FPS Average</dt><dd data-sd-t="fpsAvg">--</dd>
+              <dt>FPS Low</dt><dd data-sd-t="fpsLow">--</dd>
+              <dt>Threads</dt><dd data-sd-t="threads">--</dd>
+              <dt>Uptime</dt><dd data-sd-t="uptime">--</dd>
+              <dt>Read I/O</dt><dd data-sd-t="read">--</dd>
+              <dt>Write I/O</dt><dd data-sd-t="write">--</dd>
+            </dl>
+          </div>
+        </div>
+        <div class="sd-window-controls">
+          <button type="button" data-sd-window="minimize" aria-label="Minimize">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h14"/></svg>
+          </button>
+          <button type="button" data-sd-window="maximize" aria-label="Maximize">
+            <svg class="sd-icon-maximize" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12"/></svg>
+            <svg class="sd-icon-restore" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5V1h10v10h-4M1 5h10v10H1z"/></svg>
+          </button>
+          <button type="button" data-sd-window="close" aria-label="Close">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2 2 12 12M14 2 2 14"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <nav class="sd-rail" aria-label="Main">
+      <div class="sd-rail-home" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h18v6H9v12H3zM12 12h9v9h-9z"/></svg>
+      </div>
+      <div class="sd-rail-list">
+        <a class="sd-rail-item" href="#settings" aria-current="page">
+          <svg class="sd-icon" data-icon="settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="sd-icon-tone" d="M11.41 4.5L12.59 4.5Q13.5 4.5 13.5 5.41L13.5 5.59Q13.5 6.5 14.31 6.09L14.59 5.95Q15.5 5.5 16.22 6.22L17.78 7.78Q18.5 8.5 18.05 9.41L17.91 9.69Q17.5 10.5 18.41 10.5L18.59 10.5Q19.5 10.5 19.5 11.41L19.5 12.59Q19.5 13.5 18.59 13.5L18.41 13.5Q17.5 13.5 17.91 14.31L18.05 14.59Q18.5 15.5 17.78 16.22L16.22 17.78Q15.5 18.5 14.59 18.05L14.31 17.91Q13.5 17.5 13.5 18.41L13.5 18.59Q13.5 19.5 12.59 19.5L11.41 19.5Q10.5 19.5 10.5 18.59L10.5 18.41Q10.5 17.5 9.69 17.91L9.41 18.05Q8.5 18.5 7.78 17.78L6.22 16.22Q5.5 15.5 5.95 14.59L6.09 14.31Q6.5 13.5 5.59 13.5L5.41 13.5Q4.5 13.5 4.5 12.59L4.5 11.41Q4.5 10.5 5.41 10.5L5.59 10.5Q6.5 10.5 6.09 9.69L5.95 9.41Q5.5 8.5 6.22 7.78L7.78 6.22Q8.5 5.5 9.41 5.95L9.69 6.09Q10.5 6.5 10.5 5.59L10.5 5.41Q10.5 4.5 11.41 4.5ZM11.8 10.5L12.2 10.5Q13.5 10.5 13.5 11.8L13.5 12.2Q13.5 13.5 12.2 13.5L11.8 13.5Q10.5 13.5 10.5 12.2L10.5 11.8Q10.5 10.5 11.8 10.5Z" fill="currentColor" fill-opacity="0.16" stroke="none"/><path d="M11.41 4.5L12.59 4.5Q13.5 4.5 13.5 5.41L13.5 5.59Q13.5 6.5 14.31 6.09L14.59 5.95Q15.5 5.5 16.22 6.22L17.78 7.78Q18.5 8.5 18.05 9.41L17.91 9.69Q17.5 10.5 18.41 10.5L18.59 10.5Q19.5 10.5 19.5 11.41L19.5 12.59Q19.5 13.5 18.59 13.5L18.41 13.5Q17.5 13.5 17.91 14.31L18.05 14.59Q18.5 15.5 17.78 16.22L16.22 17.78Q15.5 18.5 14.59 18.05L14.31 17.91Q13.5 17.5 13.5 18.41L13.5 18.59Q13.5 19.5 12.59 19.5L11.41 19.5Q10.5 19.5 10.5 18.59L10.5 18.41Q10.5 17.5 9.69 17.91L9.41 18.05Q8.5 18.5 7.78 17.78L6.22 16.22Q5.5 15.5 5.95 14.59L6.09 14.31Q6.5 13.5 5.59 13.5L5.41 13.5Q4.5 13.5 4.5 12.59L4.5 11.41Q4.5 10.5 5.41 10.5L5.59 10.5Q6.5 10.5 6.09 9.69L5.95 9.41Q5.5 8.5 6.22 7.78L7.78 6.22Q8.5 5.5 9.41 5.95L9.69 6.09Q10.5 6.5 10.5 5.59L10.5 5.41Q10.5 4.5 11.41 4.5ZM11.8 10.5L12.2 10.5Q13.5 10.5 13.5 11.8L13.5 12.2Q13.5 13.5 12.2 13.5L11.8 13.5Q10.5 13.5 10.5 12.2L10.5 11.8Q10.5 10.5 11.8 10.5Z" vector-effect="non-scaling-stroke"/></svg>
+          <span>Settings</span>
+        </a>
+      </div>
+      <div class="sd-rail-tools">
+        <a class="sd-rail-item" href="#releases">
+          <svg class="sd-icon" data-icon="tag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="sd-icon-tone" d="M5.8 4.5L10.7 4.5Q12 4.5 12.92 5.42L18.58 11.08Q19.5 12 18.58 12.92L12.92 18.58Q12 19.5 11.08 18.58L5.42 12.92Q4.5 12 4.5 10.7L4.5 5.8Q4.5 4.5 5.8 4.5ZM8.41 7.5L8.59 7.5Q9.5 7.5 9.5 8.41L9.5 8.59Q9.5 9.5 8.59 9.5L8.41 9.5Q7.5 9.5 7.5 8.59L7.5 8.41Q7.5 7.5 8.41 7.5Z" fill="currentColor" fill-opacity="0.16" stroke="none"/><path d="M5.8 4.5L10.7 4.5Q12 4.5 12.92 5.42L18.58 11.08Q19.5 12 18.58 12.92L12.92 18.58Q12 19.5 11.08 18.58L5.42 12.92Q4.5 12 4.5 10.7L4.5 5.8Q4.5 4.5 5.8 4.5ZM8.41 7.5L8.59 7.5Q9.5 7.5 9.5 8.41L9.5 8.59Q9.5 9.5 8.59 9.5L8.41 9.5Q7.5 9.5 7.5 8.59L7.5 8.41Q7.5 7.5 8.41 7.5Z" vector-effect="non-scaling-stroke"/></svg>
+          <span>Releases</span>
+        </a>
+      </div>
+    </nav>
+    <main class="sd-shell-main" id="main" tabindex="-1">
+      <header class="sd-shell-bar">
+        <div class="sd-shell-bar-title">
+          <h1 class="sd-title">Rig</h1>
+          <span id="section-label">Settings</span>
+        </div>
+        <div class="sd-shell-bar-end">
+          <span class="sd-badge" id="version">0.0.0-dev</span>
+        </div>
+      </header>
+      <div class="sd-shell-content">
+        <div class="sd-page sd-regions">
+          <section class="sd-region" aria-labelledby="appearance">
+            <h2 id="appearance" class="sd-title">Appearance</h2>
+            <div class="sd-seg sd-seg-wrap" role="group" aria-label="Theme">
+              <button type="button" data-sd-theme="ink" aria-pressed="true">Ink</button>
+              <button type="button" data-sd-theme="graphite" aria-pressed="false">Graphite</button>
+              <button type="button" data-sd-theme="paper" aria-pressed="false">Paper</button>
+              <button type="button" data-sd-theme="auto" aria-pressed="false">System</button>
+            </div>
+          </section>
+          <section class="sd-region" aria-labelledby="updates">
+            <div class="sd-split">
+              <h2 id="updates" class="sd-title">Updates</h2>
+              <button type="button" class="sd-btn" id="check">Check for updates</button>
+            </div>
+            <p class="sd-muted" id="status" role="status"></p>
+            <div class="sd-banner sd-update" data-tone="pending" data-phase="available" role="group" aria-labelledby="available" id="offer" hidden>
+              <strong id="available"></strong>
+              <div class="sd-banner-actions">
+                <a href="#releases" class="sd-btn">Release notes</a>
+                <button type="button" class="sd-btn" id="apply"></button>
+              </div>
+            </div>
+          </section>
+          <section class="sd-region" aria-labelledby="notes">
+            <h2 id="notes" class="sd-title">Release notes</h2>
+            <div class="sd-update-notes" id="history"></div>
+          </section>
+        </div>
+      </div>
+    </main>
+    <footer class="sd-statusbar sd-shell-status" data-cells aria-label="Status">
+      <a class="sd-statusbar-cell" href="#settings">
+        <span class="sd-spark" aria-hidden="true" data-tone="accent" id="bar-spark" data-min="0" data-max="120" data-values=""></span>
+        <b id="bar-status">Loading…</b>
+        <span data-extra id="bar-fps">-- fps</span>
+      </a>
+      <a class="sd-statusbar-cell" href="#settings" data-hide="44">
+        <span class="sd-bars" aria-hidden="true" id="bar-bars">
+          <span></span><span></span><span></span><span></span><span></span>
+        </span>
+        <span id="bar-section">Settings</span>
+      </a>
+      <a class="sd-statusbar-cell" href="#releases" data-grow data-hide="60">
+        <span class="sd-shares" role="img" id="bar-shares" aria-label="Progress toward 60 fps">
+          <i id="bar-share-used"></i><i id="bar-share-headroom" data-tone="success"></i><i id="bar-share-idle" data-quiet></i>
+        </span>
+        <b id="bar-share-label">--% of 60 fps</b>
+      </a>
+      <span class="sd-statusbar-cell" data-hide="60">
+        <span data-tone="accent" id="bar-surface"></span>
+        <span data-tone="extra" id="bar-version"></span>
+      </span>
+      <div class="sd-statusbar-cell sd-statusbar-icons">
+        <button type="button" class="sd-btn sd-btn-ghost sd-btn-icon sd-btn-sm" id="bar-check" aria-label="Check for updates">
+          <span class="sd-statusbar-glyph" id="bar-update-glyph" data-tone="success">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 6a5.75 5.75 0 1 0 0 4M10 6h3.5V2.5"/></svg>
+          </span>
+        </button>
+        <a class="sd-btn sd-btn-ghost sd-btn-icon sd-btn-sm" href="#releases" aria-label="Release notes">
+          <span class="sd-statusbar-glyph" data-tone="accent">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2 2h6l6 6-6 6-6-6Z"/><circle cx="5.5" cy="5.5" r=".75"/></svg>
+          </span>
+        </a>
+        <button type="button" class="sd-btn sd-btn-ghost sd-btn-icon sd-btn-sm" data-sd-theme-cycle aria-label="Switch theme">
+          <span class="sd-statusbar-glyph">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 0 0 12Z" fill="currentColor"/></svg>
+          </span>
+        </button>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>
