@@ -8,6 +8,17 @@ publish = false
 tauri-build = "=2.8.0"
 
 [dependencies]
+fleet-media = { git = "https://github.com/Medalink/fleet-kit", tag = "fleet-media-v0.1.0" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "process"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties",
+    "Win32_Foundation", "Win32_NetworkManagement_WiFi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock", "Win32_Storage_FileSystem", "Win32_System_IO",
+    "Win32_System_Ioctl", "Win32_System_Registry", "Win32_System_SystemInformation",
+    "Win32_Devices_Display", "Win32_Storage_IscsiDisc",
+] }
 fleet-updater = { git = "https://github.com/Medalink/fleet-kit", tag = "fleet-updater-v0.4.0" }
 serde_json = "1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

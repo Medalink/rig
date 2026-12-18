@@ -1,5 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+mod firmware;
+mod layouts;
+mod model;
+mod scanner;
+#[allow(unsafe_code, reason = "Win32 APIs require pointer-based FFI")]
+mod win32;
 
 mod runtime_stats;
 mod window_frame;
@@ -78,6 +85,16 @@ async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
 }
 
 fn main() -> tauri::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--dump-scan")) {
+        let path = args
+            .next()
+            .ok_or_else(|| std::io::Error::other("Missing output path"))?;
+        let snapshot = tauri::async_runtime::block_on(scanner::scan());
+        let json = serde_json::to_vec_pretty(&snapshot).map_err(std::io::Error::other)?;
+        std::fs::write(path, json)?;
+        return Ok(());
+    }
     let context = tauri::generate_context!();
     let mut builder = tauri::Builder::default();
     if fleet_updater::is_active(context.config()) {

@@ -17,6 +17,10 @@
     }
   },
   "approvals": {
+    "serde": "(Recommended) Approve Rig desktop Tauri app with tauri, tauri-build, tauri-plugin-updater, base64, minisign-verify, semver, serde, serde_json, sysinfo, tokio, reqwest, windows-sys, and public vendor/image photo lookups",
+    "tokio": "(Recommended) Approve Rig desktop Tauri app with tauri, tauri-build, tauri-plugin-updater, base64, minisign-verify, semver, serde, serde_json, sysinfo, tokio, reqwest, windows-sys, and public vendor/image photo lookups",
+    "reqwest": "(Recommended) Approve Rig desktop Tauri app with tauri, tauri-build, tauri-plugin-updater, base64, minisign-verify, semver, serde, serde_json, sysinfo, tokio, reqwest, windows-sys, and public vendor/image photo lookups",
+    "windows-sys": "(Recommended) Approve Rig desktop Tauri app with tauri, tauri-build, tauri-plugin-updater, base64, minisign-verify, semver, serde, serde_json, sysinfo, tokio, reqwest, windows-sys, and public vendor/image photo lookups",
     "base64": "(Recommended) Approve Rig desktop Tauri app with tauri, tauri-build, tauri-plugin-updater, base64, minisign-verify, semver, serde, serde_json, sysinfo, tokio, reqwest, windows-sys, and public vendor/image photo lookups",
     "minisign-verify": "(Recommended) Approve Rig desktop Tauri app with tauri, tauri-build, tauri-plugin-updater, base64, minisign-verify, semver, serde, serde_json, sysinfo, tokio, reqwest, windows-sys, and public vendor/image photo lookups",
     "semver": "(Recommended) Approve Rig desktop Tauri app with tauri, tauri-build, tauri-plugin-updater, base64, minisign-verify, semver, serde, serde_json, sysinfo, tokio, reqwest, windows-sys, and public vendor/image photo lookups",
