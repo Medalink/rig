@@ -2,9 +2,11 @@ import { init, fps } from "./signal/signal.js";
 import { fetchRelease } from "./packages/app-releases/index.mjs";
 import { desktopUpdate } from "./desktop.mjs";
 
-import { watchFrames } from "./navigation.mjs";
+import { startRig } from "./rig.mjs";
+import { watchFrames, navigate } from "./navigation.mjs";
 init();
 watchFrames(fps);
+startRig(navigate);
 
 const element = id => document.getElementById(id);
 const status = element("status");
@@ -74,7 +76,7 @@ async function refresh(manual) {
     setStatus(installed === "0.0.0-dev" ? "Development build" : `Running ${installed}`, "success");
     return;
   }
-  update = await desktopUpdate();
+  update = desktop ? await desktopUpdate() : null;
   if (!update) {
     setStatus("You’re up to date.", "success");
     return;

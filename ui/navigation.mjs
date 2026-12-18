@@ -1,26 +1,28 @@
 const links = document.querySelectorAll(".sd-rail-item");
 const content = document.querySelector(".sd-shell-content");
 
-function navigate() {
-  const releases = location.hash === "#releases";
-  const section = releases ? "Releases" : "Settings";
-  document.getElementById("section-label").textContent = section;
-  document.getElementById("bar-section")?.replaceChildren(section);
-  for (const link of links) {
-    if (link.hash === (releases ? "#releases" : "#settings")) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+export function navigate(show) {
+  function visit() {
+    const active = Array.from(links).find(link => link.hash === location.hash) ?? links[0];
+    const page = active.hash.slice(1);
+    const label = active.querySelector("span").textContent;
+    document.getElementById("section-label").textContent = label;
+    document.getElementById("bar-section").textContent = label;
+    for (const link of links) {
+      if (link === active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    for (const section of content.querySelectorAll("[data-page]")) section.hidden = section.dataset.page !== page;
+    document.getElementById("hardware").hidden = page === "settings" || page === "releases";
+    content.scrollTop = 0;
+    show(page);
   }
-  document.querySelector('[aria-labelledby="appearance"]').hidden = releases;
-  document.querySelector('[aria-labelledby="updates"]').hidden = releases;
-  document.querySelector('[aria-labelledby="notes"]').hidden = !releases;
-  content.scrollTop = 0;
+  window.addEventListener("hashchange", () => {
+    document.getElementById("main").focus();
+    if (location.hash !== "#main") visit();
+  });
+  visit();
 }
-
-window.addEventListener("hashchange", () => {
-  navigate();
-  document.getElementById("main").focus();
-});
-navigate();
 
 export function watchFrames(fps) {
   const spark = document.getElementById("bar-spark");
