@@ -6,7 +6,11 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs, io, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    fs, io,
+    path::PathBuf,
+};
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -87,8 +91,9 @@ fn measured(id: &str) -> Option<SlotRect> {
         "m-2-3" => [16., 81.5, 41., 6.5],
         "pciex16-2" => [18.5, 91.2, 36., 3.6],
         "sata" => [94.5, 71.5, 5., 9.5],
-        "slimsas" => [63., 94., 5.5, 4.5],
-        "usb" => [59.5, 95., 17., 4.2],
+        "usb-1213" => [55.2, 95., 6.2, 4.2],
+        "slimsas" => [62.8, 93.8, 5.4, 4.8],
+        "usb-1415" => [69.8, 95., 6.2, 4.2],
         "m-2-wifi" => [2., 55., 10., 5.],
         _ => return None,
     }))
@@ -100,41 +105,47 @@ fn place(s: &mut RigSnapshot) {
         "E-ATX" => (40., 21., 67., 55.),
         _ => (37., 24., 69., 53.),
     };
-    let rows = s
-        .slots
-        .iter()
-        .filter(|v| matches!(v.kind, K::M2 | K::Pcie | K::Other))
-        .count()
-        .max(1);
-    let step = (93. - y) / rows as f64;
-    let mut row = 0;
+    let verified = s.board.verified();
+    let mut placed = HashSet::new();
+    let mut rows = Vec::new();
     for slot in &mut s.slots {
-        if s.board.verified()
-            && let Some(measurement) = measured(&slot.id)
-        {
-            slot.rect = measurement;
+        if verified {
+            if let Some(measurement) = measured(&slot.id)
+                && placed.insert(slot.id.as_str())
+            {
+                slot.rect = measurement;
+            } else {
+                rows.push((&mut slot.rect, slot.kind));
+            }
             continue;
         }
         slot.rect = rect(match slot.kind {
             K::Cpu => [cx, 14., w, w],
             K::Ram => [ram, 6., 12., y - 9.],
-            K::Dimm2 => [85., 9., 5., y - 12.],
+            K::Dimm2 => [86., 9., 5., y - 12.],
             K::Sata => [91., 64., 7., 18.],
             K::UsbHeader => [46., 94., 27., 5.],
-            K::Wifi => [5., 39., 12., 6.],
-            K::Slimsas => [76., 94., 9., 4.],
-            K::Lcd => [3., 6., 20., 30.],
+            K::Wifi if placed.insert("wifi") => [5., 39., 12., 6.],
             _ => {
-                let pos = y + step * row as f64;
-                row += 1;
-                [
-                    14.,
-                    pos,
-                    50.,
-                    (step * 0.78).min(if slot.kind == K::Pcie { 4. } else { 7. }),
-                ]
+                rows.push((&mut slot.rect, slot.kind));
+                continue;
             }
         })
+    }
+    let (left, top, width) = if verified {
+        (65., 57., 26.)
+    } else {
+        (14., y, 50.)
+    };
+    let step = (93. - top) / rows.len().max(1) as f64;
+    for (i, (area, kind)) in rows.into_iter().enumerate() {
+        let height = if kind == K::Pcie { 4. } else { 7. };
+        *area = rect([
+            left,
+            top + step * i as f64,
+            width,
+            (step * 0.78).min(height),
+        ]);
     }
 }
 fn slot(id: &str, label: &str, kind: K) -> BoardSlot {
@@ -191,7 +202,7 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
         let mut lcd = slot("lcd", "5″ LCD", K::Lcd);
         lcd.status = Status::Onboard;
         slots.push(lcd);
-        slots.push(slot("slimsas", "SlimSAS", K::Slimsas))
+        slots.push(slot("slimsas", "SLIMSAS", K::Slimsas))
     }
     let mut expansion = Vec::new();
     for socket in sockets {
@@ -254,15 +265,14 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
         },
         K::Sata,
     ));
-    let mut usb = slot(
-        "usb",
-        if s.board.verified() {
-            "USB_1213 & USB_1415"
-        } else {
-            "USB headers"
-        },
-        K::UsbHeader,
-    );
+    let mut headers = if s.board.verified() {
+        vec![
+            slot("usb-1213", "USB_1213", K::UsbHeader),
+            slot("usb-1415", "USB_1415", K::UsbHeader),
+        ]
+    } else {
+        vec![slot("usb", "USB headers", K::UsbHeader)]
+    };
     for g in s
         .usb_controllers
         .iter()
@@ -274,11 +284,25 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
                 && !d.name.contains("AURA")
                 && d.name != "USB Audio"
             {
-                populated(&mut usb, &d.name, &d.photo_key)
+                let root_port = d
+                    .location
+                    .split("#USB(")
+                    .nth(1)
+                    .and_then(|path| path.split_once(')'))
+                    .and_then(|(port, _)| port.parse::<u32>().ok());
+                let index = match root_port {
+                    Some(11 | 12) => 0,
+                    Some(13 | 14) if headers.len() == 2 => 1,
+                    _ => headers
+                        .iter()
+                        .position(|h| h.status == Status::Empty)
+                        .unwrap_or(0),
+                };
+                populated(&mut headers[index], &d.name, &d.photo_key)
             }
         }
     }
-    slots.push(usb);
+    slots.extend(headers);
     for (i, d) in s.storage.iter().enumerate() {
         let target = match d.bus_type {
             Bus::Sata => "sata".to_owned(),
@@ -292,15 +316,21 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
         if let Some(v) = slots.iter_mut().find(|v| v.id == target) {
             populated(v, &d.friendly_name, &d.photo_key);
             v.drive_indices.push(i);
-            v.bus_summary = if v.kind == K::Dimm2 {
+            v.bus_summary = if v.kind == K::Dimm2 && v.drive_indices.len() > 1 {
                 "DIMM.2".into()
-            } else if let (Some(speed), Some(width)) = (d.link_gen_current, d.link_width_current) {
-                format!("PCIe {speed}.0 x{width}")
+            } else if !d.bus_summary.is_empty() {
+                d.bus_summary.clone()
             } else {
                 d.slot_name.clone().unwrap_or_default()
             };
             v.part_subtitle = d.drive_letters.join(" ");
         }
+    }
+    if s.board.verified()
+        && let Some(sata) = slots.iter_mut().find(|v| v.kind == K::Sata)
+    {
+        let open = 4usize.saturating_sub(sata.drive_indices.len());
+        sata.detail = format!("{open} of 4 SATA ports open");
     }
     for g in s.gpus.iter().filter(|g| !g.is_integrated) {
         if let Some(v) = slots
@@ -310,7 +340,8 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
             populated(v, &g.display_name, &g.photo_key);
             if let (Some(speed), Some(width)) = (g.link_gen_current, g.link_width_current) {
                 v.bus_summary = format!("PCIe {speed}.0 x{width}");
-                if g.link_width_max.is_some_and(|max| width < max) {
+                if let Some(max) = g.link_width_max.filter(|&max| width < max) {
+                    v.bus_summary.push_str(&format!(" / x{max}"));
                     v.status = Status::SharedLanes;
                     v.note = Some("Reduced PCIe link width".into())
                 }
@@ -375,7 +406,11 @@ fn rear(s: &RigSnapshot) -> Vec<RearPort> {
             ..Default::default()
         };
         if verified && kind == P::Usb {
-            port.extra_rects = vec![rect([39.2, 53., 22.5, 34.]), rect([69., 19., 8.8, 68.])]
+            port.extra_rects = vec![
+                rect([39.2, 53., 9.6, 14.5]),
+                rect([52., 53., 9.6, 34.]),
+                rect([69., 19., 8.8, 68.]),
+            ]
         }
         match kind {
             P::Utility => port.status = PortStatus::Utility,
@@ -478,10 +513,32 @@ pub fn refresh_ports(s: &mut RigSnapshot) {
         new.extra_rects = previous.extra_rects
     }
 }
+fn disjoint(mut areas: impl Iterator<Item = SlotRect> + Clone) -> bool {
+    while let Some(a) = areas.next() {
+        if areas
+            .clone()
+            .any(|b| a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn populate(s: &mut RigSnapshot, sockets: &[Socket]) {
     s.slots = board_slots(s, sockets);
     place(s);
     s.rear_ports = rear(s);
+    debug_assert!(
+        disjoint(s.slots.iter().map(|slot| slot.rect)),
+        "Separate overlapping motherboard rectangles in measured or place"
+    );
+    debug_assert!(
+        disjoint(s.rear_ports.iter().flat_map(|port| {
+            std::iter::once(port.rect).chain(port.extra_rects.iter().copied())
+        })),
+        "Separate overlapping rear port rectangles in rear, including extra_rects"
+    );
     s.layout_meta = LayoutMeta {
         board_key: s.board.photo_key.clone(),
         source: if s.board.verified() {
@@ -495,9 +552,18 @@ pub fn populate(s: &mut RigSnapshot, sockets: &[Socket]) {
         return;
     };
     let Ok(bytes) = fs::read(file) else { return };
-    let Ok(custom) = serde_json::from_slice::<Calibration>(&bytes) else {
+    let Ok(mut custom) = serde_json::from_slice::<Calibration>(&bytes) else {
         return;
     };
+    if s.board.verified() {
+        custom.slots.remove("usb");
+        if let Some(extra) = custom.extra_rects.get_mut("cluster")
+            && extra.len() == 2
+            && let Some(usb) = s.rear_ports.iter().find(|port| port.id == "cluster")
+        {
+            extra.splice(..1, usb.extra_rects.iter().take(2).copied());
+        }
+    }
     if !custom.valid(s) {
         return;
     }

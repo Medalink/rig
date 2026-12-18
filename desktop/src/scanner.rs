@@ -424,6 +424,14 @@ pub async fn scan() -> RigSnapshot {
                 disk.link_gen_max = pci.max_speed;
                 disk.link_width_current = pci.width;
                 disk.link_width_max = pci.max_width;
+                if let (Some(speed), Some(width)) = (pci.speed, pci.width) {
+                    disk.bus_summary = match pci.max_speed {
+                        Some(max) if speed < max && pci.max_width == Some(width) => {
+                            format!("PCIe {max}.0 x{width} (idle Gen {speed})")
+                        }
+                        _ => format!("PCIe {speed}.0 x{width}"),
+                    };
+                }
                 disk.slot_name = socket_for(&sockets, pci, &tree, &[SlotKind::M2, SlotKind::Dimm2])
                     .map(|v| v.label.clone());
             }

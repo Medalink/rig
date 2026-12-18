@@ -234,6 +234,7 @@ pub struct StorageDrive {
     pub friendly_name: String,
     pub brand: String,
     pub bus_type: Bus,
+    pub bus_summary: String,
     pub media_type: Media,
     pub slot_name: Option<String>,
     pub pci_bus: Option<u32>,
