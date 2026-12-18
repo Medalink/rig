@@ -388,6 +388,8 @@ pub struct PhotoAsset {
     pub status: PhotoStatus,
     pub url: Option<String>,
     pub source_url: Option<String>,
+    #[serde(default)]
+    pub product_url: Option<String>,
     pub width: u32,
     pub height: u32,
     pub manual: bool,

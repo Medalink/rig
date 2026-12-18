@@ -93,22 +93,14 @@ fn main() -> tauri::Result<()> {
             .next()
             .ok_or_else(|| std::io::Error::other("Missing output path"))?;
         let mut snapshot = tauri::async_runtime::block_on(scanner::scan());
-        if args.next().as_deref() == Some(std::ffi::OsStr::new("--lookup-photos")) {
-            let client =
-                photos::client().ok_or_else(|| std::io::Error::other("HTTPS unavailable"))?;
-            for key in args.filter_map(|v| v.into_string().ok()) {
-                let asset = snapshot
-                    .photos
-                    .get_mut(&key)
-                    .ok_or_else(|| std::io::Error::other("Unknown photo key"))?;
-                if asset.status == model::PhotoStatus::Missing
-                    && let Some((bytes, url)) =
-                        tauri::async_runtime::block_on(photos::lookup(&client, &key))
-                {
-                    *asset =
-                        photos::store(&key, &bytes, Some(url)).map_err(std::io::Error::other)?;
-                }
-            }
+        let flag = args.next();
+        let keys = match flag.as_ref().and_then(|v| v.to_str()) {
+            Some("--lookup-all-photos") => snapshot.photos.keys().cloned().collect(),
+            Some("--lookup-photos") => args.filter_map(|v| v.into_string().ok()).collect(),
+            _ => Vec::new(),
+        };
+        if !keys.is_empty() {
+            tauri::async_runtime::block_on(photos::lookup_missing(&mut snapshot, keys))?;
         }
         let json = serde_json::to_vec_pretty(&snapshot).map_err(std::io::Error::other)?;
         std::fs::write(path, json)?;
@@ -143,6 +135,9 @@ fn main() -> tauri::Result<()> {
             watcher::lookup_photos,
             watcher::refresh_part_photo,
             watcher::set_custom_photo,
+            watcher::set_photo_from_url,
+            watcher::set_product_link,
+            watcher::open_product_link,
             watcher::save_board_layout,
             watcher::reset_board_layout,
             watcher::clear_photo_cache

@@ -36,6 +36,28 @@ pub fn firmware() -> Vec<u8> {
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
+pub fn open_https_url(url: &reqwest::Url) -> Result<(), String> {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    if url.scheme() != "https" {
+        return Err("Only HTTPS links can be opened.".into());
+    }
+    // SAFETY: Both UTF-16 buffers are terminated and live through the call. Optional parameters are null.
+    let result = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            wide("open").as_ptr(),
+            wide(url.as_str()).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as isize <= 32 {
+        return Err("Windows could not open the link in your default browser.".into());
+    }
+    Ok(())
+}
+
 fn decode(s: &[u16]) -> String {
     String::from_utf16_lossy(s.split(|u| *u == 0).next().unwrap_or_default())
         .trim()

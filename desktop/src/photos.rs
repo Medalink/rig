@@ -1,17 +1,25 @@
+mod catalog;
+mod html;
+mod search;
+mod web;
 use crate::{
     layouts::local_root,
     model::{PhotoAsset, PhotoStatus, RigSnapshot, SlotRect, slug},
 };
+pub use catalog::is_non_physical;
 use fleet_media::Image;
+use html::{blocked, extract_images_from_html};
 use reqwest::{Client, Url};
+pub use search::lookup;
 use std::{
     collections::HashMap,
     fs,
     io::{self, Read},
     path::PathBuf,
-    time::Duration,
 };
 use tauri::http::{Response, header};
+use web::{Access, FetchError, fetch};
+pub use web::{client, validate_public_https_url};
 
 const MAX: usize = 12 * 1024 * 1024;
 const PREFIX: &str = "rig-photo://localhost/";
@@ -116,16 +124,55 @@ pub fn initialize(s: &mut RigSnapshot) {
             .iter()
             .flat_map(|g| g.devices.iter().map(|v| &v.photo_key)),
     );
-    for key in keys.filter(|k| !k.is_empty()) {
+    for key in keys.filter(|k| !is_non_physical(k)) {
         s.photos.entry(key.clone()).or_insert_with(|| {
             cached
                 .remove(key)
-                .filter(|v| file_of(v).and_then(read_photo).is_some())
+                .map(|asset| {
+                    if file_of(&asset).and_then(read_photo).is_some() {
+                        asset
+                    } else {
+                        PhotoAsset {
+                            product_url: asset.product_url,
+                            ..Default::default()
+                        }
+                    }
+                })
                 .unwrap_or_default()
         });
     }
 }
-pub fn store(key: &str, bytes: &[u8], source: Option<String>) -> Result<PhotoAsset, String> {
+fn save_index(root: &std::path::Path, map: &Index) -> io::Result<()> {
+    fs::create_dir_all(root)?;
+    fs::write(root.join("index.tmp"), serde_json::to_vec(map)?)?;
+    fs::rename(root.join("index.tmp"), root.join("index.json"))
+}
+
+pub fn set_link(key: &str, asset: &mut PhotoAsset, link: Option<String>) -> Result<(), String> {
+    let root = dir().map_err(|e| e.to_string())?;
+    let mut map = index();
+    let mut entry = asset.clone();
+    entry.product_url.clone_from(&link);
+    if entry.status == PhotoStatus::Fetching {
+        entry.status = if entry.url.is_some() {
+            PhotoStatus::Cached
+        } else {
+            PhotoStatus::Missing
+        };
+    }
+    map.insert(key.into(), entry);
+    save_index(&root, &map).map_err(|e| e.to_string())?;
+    asset.product_url = link;
+    Ok(())
+}
+
+pub fn store(
+    key: &str,
+    bytes: &[u8],
+    source: Option<String>,
+    product_url: Option<String>,
+    manual: bool,
+) -> Result<PhotoAsset, String> {
     let (ext, width, height) = validate(bytes)
         .ok_or("Expected JPEG, PNG or WebP, at least 80 px per side, up to 12 MiB and 40 MP")?;
     let root = dir().map_err(|e| e.to_string())?;
@@ -140,7 +187,8 @@ pub fn store(key: &str, bytes: &[u8], source: Option<String>) -> Result<PhotoAss
     let asset = PhotoAsset {
         status: PhotoStatus::Cached,
         url: Some(format!("{PREFIX}{name}")),
-        manual: source.is_none(),
+        manual,
+        product_url,
         webview_url: Some(format!("http://rig-photo.localhost/{name}")),
         crop: match source.as_deref() {
             Some("https://dlcdnwebimgs.asus.com/gain/2AE4F74D-8055-4752-B7CC-CABB53467CDC") => {
@@ -170,8 +218,7 @@ pub fn store(key: &str, bytes: &[u8], source: Option<String>) -> Result<PhotoAss
     let save = || -> io::Result<()> {
         fs::create_dir_all(&root)?;
         fs::write(root.join(&name), bytes)?;
-        fs::write(root.join("index.tmp"), serde_json::to_vec(&map)?)?;
-        fs::rename(root.join("index.tmp"), root.join("index.json"))
+        save_index(&root, &map)
     };
     if let Err(e) = save() {
         let _ = fs::remove_file(root.join(name));
@@ -193,338 +240,93 @@ pub fn clear() -> io::Result<()> {
     Ok(())
 }
 
-fn trusted(url: &Url) -> bool {
-    const HOSTS: &[&str] = &[
-        "asus.com",
-        "amd.com",
-        "corsair.com",
-        "techpowerup.com",
-        "tpucdn.com",
-        "wikimedia.org",
-        "duckduckgo.com",
-        "gskill.com",
-        "seagate.com",
-        "skhynix.com",
-        "dell.com",
-        "intel.com",
-        "nvidia.com",
-        "samsung.com",
-        "msi.com",
-        "gigabyte.com",
-        "asrock.com",
-        "kingston.com",
-        "crucial.com",
-        "wd.com",
-        "westerndigital.com",
-        "lian-li.com",
-        "razer.com",
-        "logitech.com",
-        "logi.com",
-        "nzxt.com",
-        "coolermaster.com",
-        "elgato.com",
-        "sandisk.com",
-        "sapphiretech.com",
-        "datocms-assets.com",
-        "cloudinary.com",
-        "ctfassets.net",
-        "m.media-amazon.com",
-        "neweggimages.com",
-        "bhphotovideo.com",
-        "anandtech.com",
-        "tomshardware.com",
-    ];
-    url.scheme() == "https"
-        && url.port().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.domain().is_some_and(|host| {
-            HOSTS
-                .iter()
-                .any(|h| host == *h || host.strip_suffix(h).is_some_and(|p| p.ends_with('.')))
-        })
-}
-pub fn client() -> Option<Client> {
-    Client::builder()
-        .https_only(true)
-        .user_agent("Rig/0.1 (Windows hardware photo lookup)")
-        .timeout(Duration::from_secs(7))
-        .redirect(reqwest::redirect::Policy::custom(|a| {
-            if a.previous().len() < 4 && trusted(a.url()) {
-                a.follow()
-            } else {
-                a.stop()
-            }
-        }))
-        .build()
-        .ok()
-}
-async fn fetch(client: &Client, url: &Url, limit: usize) -> Option<Vec<u8>> {
-    if !trusted(url) {
-        return None;
-    }
-    let mut response = client.get(url.clone()).send().await.ok()?;
-    if !response.status().is_success()
-        || response.content_length().is_some_and(|n| n > limit as u64)
-    {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if chunk.len() > limit - bytes.len() {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Some(bytes)
-}
-async fn image(client: &Client, url: &Url) -> Option<(Vec<u8>, String)> {
-    let bytes = fetch(client, url, MAX).await?;
-    validate(&bytes)?;
-    Some((bytes, url.to_string()))
-}
-fn attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
-    let value = tag.split_once(&format!("{key}="))?.1;
-    let quote = value.chars().next()?;
-    if ![char::from(34), char::from(39)].contains(&quote) {
-        return None;
-    }
-    value.get(1..)?.split_once(quote).map(|v| v.0)
-}
-async fn product(client: &Client, page: &Url, rear: bool) -> Option<(Vec<u8>, String)> {
-    let html = String::from_utf8(fetch(client, page, 5 * 1024 * 1024).await?).ok()?;
-    let mut candidates = Vec::new();
-    for tag in html
-        .split('<')
-        .map(|v| v.split('>').next().unwrap_or_default())
-    {
-        let url =
-            if tag.starts_with("img ") && page.domain().is_some_and(|d| d.ends_with("asus.com")) {
-                let alt = attr(tag, "alt").unwrap_or_default().to_ascii_lowercase();
-                let wrong_angle = if rear {
-                    !alt.contains("rear i/o") && !alt.contains("rear io")
-                } else {
-                    !alt.contains("front view")
-                        && !alt.contains("2d+lighting")
-                        && !alt.contains("top view")
-                };
-                if wrong_angle
-                    || alt.contains("box")
-                    || alt.contains("angled")
-                    || alt.contains("accessories")
-                {
-                    continue;
-                }
-                attr(tag, "src")
-                    .and_then(|src| src.split_once("/gain/"))
-                    .and_then(|(_, tail)| tail.split('/').next())
-                    .map(|id| format!("https://dlcdnwebimgs.asus.com/gain/{id}"))
-            } else if !rear && tag.starts_with("meta ") && tag.contains("og:image") {
-                attr(tag, "content").map(|s| s.replace("c_scale%2Cq_auto%2Cw_96/", "w_1200/"))
-            } else {
-                None
-            };
-        if let Some(src) = url
-            && let Ok(candidate) = page.join(&src.replace("&amp;", "&"))
-            && !candidate.path().to_ascii_lowercase().contains("logo")
-            && !candidates.contains(&candidate)
-        {
-            if tag.starts_with("img ") {
-                candidates.insert(0, candidate)
-            } else {
-                candidates.push(candidate)
-            }
-        }
-    }
-    for url in candidates.iter().take(3) {
-        if let Some(hit) = image(client, url).await {
-            return Some(hit);
-        }
-    }
-    None
+pub enum Submitted {
+    Photo {
+        bytes: Vec<u8>,
+        source: String,
+        page: Option<String>,
+    },
+    LinkOnly(String),
 }
 
-fn catalog(key: &str) -> Option<Url> {
-    let model = key
-        .trim_start_matches("asustek-computer-inc-")
-        .trim_start_matches("asus-")
-        .trim_end_matches("-rear-io");
-    let url = if model.starts_with("rog-astral-lc-geforce-rtx-5090-32gb-oc") {
-        "https://rog.asus.com/graphics-cards/graphics-cards/rog-astral/rog-astral-lc-rtx5090-o32g-gaming/gallery/".into()
-    } else if let Some(family) = ["rog-crosshair", "rog-maximus", "rog-strix", "rog-zenith"]
-        .iter()
-        .find(|f| model.starts_with(**f))
-    {
-        format!("https://rog.asus.com/motherboards/{family}/{model}/gallery/")
-    } else if model.starts_with("tuf-gaming-") || model.starts_with("prime-") {
-        let family = if model.starts_with("prime-") {
-            "prime"
-        } else {
-            "tuf-gaming"
-        };
-        format!(
-            "https://www.asus.com/motherboards-components/motherboards/{family}/{model}/gallery/"
-        )
-    } else {
-        let ryzen = model.strip_prefix("amd-ryzen-")?;
-        let chip = ryzen.split('-').nth(1)?;
-        let series = chip.chars().next()?.to_digit(10)?;
-        let part = ryzen.split('-').take(2).collect::<Vec<_>>().join("-");
-        format!(
-            "https://www.amd.com/en/products/processors/desktops/ryzen/{series}000-series/amd-ryzen-{part}.html"
-        )
-    };
-    Url::parse(&url).ok()
+fn valid_download(bytes: &[u8]) -> bool {
+    validate(bytes).is_some_and(|(_, w, h)| w >= 120 && h >= 120)
 }
-async fn commons(client: &Client, query: &str) -> Option<(Vec<u8>, String)> {
-    let mut url = Url::parse("https://commons.wikimedia.org/w/api.php").ok()?;
-    url.query_pairs_mut().extend_pairs([
-        ("action", "query"),
-        ("generator", "search"),
-        ("gsrnamespace", "6"),
-        ("gsrsearch", query),
-        ("gsrlimit", "3"),
-        ("prop", "imageinfo"),
-        ("iiprop", "url|mime"),
-        ("iiurlwidth", "1200"),
-        ("format", "json"),
-    ]);
-    let value: serde_json::Value =
-        serde_json::from_slice(&fetch(client, &url, 512 * 1024).await?).ok()?;
-    for page in value["query"]["pages"].as_object()?.values() {
-        let info = &page["imageinfo"][0];
-        let title = slug(page["title"].as_str().unwrap_or_default());
-        if matches!(
-            info["mime"].as_str(),
-            Some("image/jpeg" | "image/png" | "image/webp")
-        ) && query
-            .split_whitespace()
-            .filter(|p| p.len() >= 3)
-            .all(|p| title.contains(p))
-            && let Some(src) = info["thumburl"].as_str()
-            && let Ok(url) = Url::parse(src)
-            && let Some(hit) = image(client, &url).await
+
+pub async fn submitted(client: &Client, url: Url, rear: bool) -> Result<Submitted, String> {
+    let (target, bytes) = match fetch(client, &url, Access::User).await {
+        Ok(response) => response,
+        Err(FetchError::Blocked) => return Ok(Submitted::LinkOnly(url.into())),
+        Err(FetchError::Failed(message)) => return Err(message.into()),
+    };
+    if valid_download(&bytes) {
+        return Ok(Submitted::Photo {
+            bytes,
+            source: url.into(),
+            page: None,
+        });
+    }
+    const INVALID: &str = "Use a JPEG, PNG or WebP at least 120 px per side, up to 12 MiB and 40 MP, or an HTML product page.";
+    let html = std::str::from_utf8(&bytes)
+        .ok()
+        .filter(|s| s.contains('<') && s.contains('>'))
+        .ok_or(INVALID)?;
+    if !blocked(html) {
+        for candidate in extract_images_from_html(&target, html, rear).iter().take(6) {
+            if let Ok((_, bytes)) = fetch(client, candidate, Access::User).await
+                && valid_download(&bytes)
+            {
+                return Ok(Submitted::Photo {
+                    bytes,
+                    source: candidate.to_string(),
+                    page: Some(url.into()),
+                });
+            }
+        }
+    }
+    Ok(Submitted::LinkOnly(url.into()))
+}
+
+pub async fn lookup_missing(snapshot: &mut RigSnapshot, keys: Vec<String>) -> io::Result<()> {
+    let client = client().ok_or_else(|| io::Error::other("HTTPS unavailable"))?;
+    let mut jobs = tokio::task::JoinSet::new();
+    let mut pending = keys.into_iter();
+    loop {
+        while jobs.len() < 3
+            && let Some(key) = pending.next()
         {
-            return Some(hit);
+            if is_non_physical(&key) {
+                continue;
+            }
+            let asset = snapshot
+                .photos
+                .get(&key)
+                .ok_or_else(|| io::Error::other("Unknown photo key"))?;
+            if asset.status != PhotoStatus::Missing {
+                continue;
+            }
+            let client = client.clone();
+            jobs.spawn(async move {
+                let found = lookup(&client, &key).await;
+                (key, found)
+            });
         }
-    }
-    None
-}
-async fn search(client: &Client, query: &str, rear: bool) -> Option<(Vec<u8>, String)> {
-    let mut url = Url::parse("https://html.duckduckgo.com/html/").ok()?;
-    url.query_pairs_mut().append_pair("q", query);
-    let html = String::from_utf8(fetch(client, &url, 2 * 1024 * 1024).await?).ok()?;
-    let mut pages = Vec::new();
-    let identifying_terms = query
-        .split_whitespace()
-        .filter(|t| t.len() >= 4 && t.bytes().any(|c| c.is_ascii_digit()))
-        .collect::<Vec<_>>();
-    for tag in html.split("<a ").filter(|v| v.contains("result__a")) {
-        let Some(link) = attr(tag, "href").and_then(|v| url.join(&v.replace("&amp;", "&")).ok())
-        else {
-            continue;
+        let Some(result) = jobs.join_next().await else {
+            break;
         };
-        let target = link
-            .query_pairs()
-            .find(|(k, _)| k == "uddg")
-            .and_then(|(_, v)| Url::parse(&v).ok())
-            .unwrap_or(link);
-        let title = tag
-            .split_once('>')
-            .and_then(|(_, text)| text.split_once("</a>"))
-            .map(|(title, _)| title.to_ascii_lowercase())
-            .unwrap_or_default();
-        if !identifying_terms
-            .iter()
-            .all(|term| title.contains(term) || target.path().to_ascii_lowercase().contains(term))
+        let (key, found) = result?;
+        if let Some((bytes, source, page)) = found
+            && let Some(asset) = snapshot.photos.get_mut(&key)
         {
-            continue;
-        }
-        if trusted(&target) && !pages.contains(&target) {
-            pages.push(target)
+            *asset = store(
+                &key,
+                &bytes,
+                Some(source),
+                asset.product_url.clone().or(page),
+                false,
+            )
+            .map_err(io::Error::other)?;
         }
     }
-    for page in pages.iter().take(4) {
-        if let Some(hit) = product(client, page, rear).await {
-            return Some(hit);
-        }
-    }
-    None
-}
-fn studio(key: &str) -> Option<Url> {
-    let src = match key {
-        "xeneon-edge" => {
-            "https://assets.corsair.com/image/upload/w_1200/products/Cases/xeneon-edge/gallery/xeneon_edge_01.png"
-        }
-        "corsair-force-mp600" => {
-            "https://res.cloudinary.com/corsair-pwa/image/upload/w_1200/products/Storage/CSSD-F1000GBMP600/Gallery/MP600_01.png"
-        }
-        "sk-hynix-platinum-p51-1tb" => {
-            "https://www.techpowerup.com/ssd-specs/images/d/1967-front.jpg"
-        }
-        "sk-hynix-platinum-p51-2tb" => {
-            "https://www.techpowerup.com/review/sk-hynix-p51-platinum-2-tb/images/drive1.jpg"
-        }
-        "sk-hynix-platinum-p41-2tb" => {
-            "https://www.techpowerup.com/review/sk-hynix-platinum-p41-2-tb/images/drive1.jpg"
-        }
-        "seagate-ironwolf-pro-18tb" => {
-            "https://www.seagate.com/content/dam/seagate/assets/products/nas-drives/ironwolf-pro-hard-drive/images/ironwolf-pro-hard-drive.png"
-        }
-        "g-skill-f5-6000j2636h48g" => "https://www.gskill.com/_upload/images/2208301446060.png",
-        "dell-aw3423dw" => {
-            "https://i.dell.com/is/image/DellContent//content/dam/ss2/product-images/dell-client-products/peripherals/monitors/alienware/aw3423dw/monitor-alienware-aw3423dw-pdp-hero.psd?qlt=95&fit=constrain,1&hei=1200&wid=1600&fmt=jpg"
-        }
-        k if k.starts_with("lianli-uni-fan-sl-v2") => {
-            "https://lian-li.com/wp-content/uploads/2022/11/DSC4843.jpg"
-        }
-        _ => return None,
-    };
-    Url::parse(src).ok()
-}
-pub async fn lookup(client: &Client, key: &str) -> Option<(Vec<u8>, String)> {
-    if key.ends_with("-hub")
-        || key.starts_with("usb4-root-")
-        || matches!(
-            key,
-            "usb-audio" | "touchscreen" | "hub-controller" | "amd-radeon-tm-graphics"
-        )
-    {
-        return None;
-    }
-    if let Some(url) = studio(key)
-        && let Some(hit) = image(client, &url).await
-    {
-        return Some(hit);
-    }
-    let rear = key.ends_with("-rear-io");
-    let model = key
-        .trim_start_matches("asustek-computer-inc-")
-        .replace('-', " ");
-    if let Some(url) = catalog(key)
-        && let Some(hit) = product(client, &url, rear).await
-    {
-        return Some(hit);
-    }
-    let query = if rear
-        || model.starts_with("rog ")
-        || model.starts_with("tuf ")
-        || model.starts_with("prime ")
-    {
-        format!("site:asus.com {model} gallery")
-    } else if model.contains("corsair") || model.contains("xeneon") {
-        format!("site:corsair.com {model}")
-    } else if model.contains("geforce") || model.contains("radeon") || model.contains("platinum p")
-    {
-        format!("site:techpowerup.com {model}")
-    } else {
-        format!("{model} product")
-    };
-    if let Some(hit) = search(client, &query, rear).await {
-        return Some(hit);
-    }
-    if !rear && let Some(hit) = commons(client, &model).await {
-        return Some(hit);
-    }
-    search(client, &format!("{model} photo"), rear).await
+    Ok(())
 }

@@ -222,7 +222,7 @@ pub async fn reset_board_layout(app: AppHandle) -> Result<RigSnapshot, String> {
 async fn download(
     app: &AppHandle,
     key: &str,
-    previous: PhotoAsset,
+    mut previous: PhotoAsset,
     generation: u64,
 ) -> Result<PhotoAsset, String> {
     let live = app.state::<Live>();
@@ -245,17 +245,23 @@ async fn download(
     {
         return Ok(asset.clone());
     }
+    previous.product_url.clone_from(&asset.product_url);
     let result = match found {
-        Some((bytes, url)) => photos::store(key, &bytes, Some(url)),
-        None if previous.url.is_some() => Ok(previous.clone()),
-        None => Ok(PhotoAsset::default()),
+        Some((bytes, url, page)) => photos::store(
+            key,
+            &bytes,
+            Some(url),
+            asset.product_url.clone().or(page),
+            false,
+        ),
+        None => Ok(previous.clone()),
     };
     *asset = match &result {
         Ok(value) => value.clone(),
         Err(_) if previous.url.is_some() => previous,
         Err(_) => PhotoAsset {
             status: PhotoStatus::Failed,
-            ..Default::default()
+            ..previous
         },
     };
     let _ = app.emit("rig:snapshot", &*s);
@@ -268,7 +274,8 @@ fn queue(app: &AppHandle, keys: Vec<String>) {
     let generation = live.generation.load(Ordering::Relaxed);
     let mut pending = Vec::new();
     for key in keys {
-        if let Some(asset) = s.photos.get_mut(&key)
+        if !photos::is_non_physical(&key)
+            && let Some(asset) = s.photos.get_mut(&key)
             && matches!(asset.status, PhotoStatus::Missing | PhotoStatus::Failed)
         {
             pending.push((key, asset.clone()));
@@ -312,7 +319,10 @@ pub fn lookup_photos(app: AppHandle, keys: Option<Vec<String>>) -> Result<Photos
     let keys = keys.unwrap_or_else(|| live.snapshot().photos.keys().cloned().collect());
     {
         let s = live.snapshot();
-        if keys.iter().any(|k| !s.photos.contains_key(k)) {
+        if keys
+            .iter()
+            .any(|k| !photos::is_non_physical(k) && !s.photos.contains_key(k))
+        {
             return Err("Unknown photo key".into());
         }
     }
@@ -339,13 +349,99 @@ pub async fn set_custom_photo(
     app: AppHandle,
     key: String,
     bytes: Vec<u8>,
+    product_url: Option<String>,
+) -> Result<PhotoAsset, String> {
+    let link = validated_link(product_url).await?;
+    change_photo(&app, &key, |asset| {
+        *asset = photos::store(
+            &key,
+            &bytes,
+            None,
+            link.or_else(|| asset.product_url.clone()),
+            true,
+        )?;
+        Ok(())
+    })
+}
+
+fn change_photo(
+    app: &AppHandle,
+    key: &str,
+    change: impl FnOnce(&mut PhotoAsset) -> Result<(), String>,
 ) -> Result<PhotoAsset, String> {
     let live = app.state::<Live>();
     let mut s = live.snapshot();
-    let asset = s.photos.get_mut(&key).ok_or("Unknown photo key")?;
-    *asset = photos::store(&key, &bytes, None)?;
+    let asset = s.photos.get_mut(key).ok_or("Unknown photo key")?;
+    change(asset)?;
     let result = asset.clone();
     let _ = app.emit("rig:snapshot", &*s);
+    Ok(result)
+}
+
+async fn validated_link(url: Option<String>) -> Result<Option<String>, String> {
+    match url {
+        Some(link) => Ok(Some(photos::validate_public_https_url(&link).await?.into())),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub async fn set_product_link(
+    app: AppHandle,
+    key: String,
+    url: Option<String>,
+) -> Result<PhotoAsset, String> {
+    let link = validated_link(url).await?;
+    change_photo(&app, &key, |asset| photos::set_link(&key, asset, link))
+}
+
+#[tauri::command]
+pub async fn open_product_link(url: String) -> Result<(), String> {
+    let url = photos::validate_public_https_url(&url).await?;
+    win32::open_https_url(&url)
+}
+
+#[tauri::command]
+pub async fn set_photo_from_url(
+    app: AppHandle,
+    key: String,
+    url: String,
+) -> Result<PhotoAsset, String> {
+    let live = app.state::<Live>();
+    if !live.snapshot().photos.contains_key(&key) {
+        return Err("Unknown photo key".into());
+    }
+    let generation = live.generation.load(Ordering::Relaxed);
+    let client = live.client.as_ref().ok_or("HTTPS unavailable")?;
+    let _permit = live.downloads.acquire().await.map_err(|e| e.to_string())?;
+    let url = photos::validate_public_https_url(&url).await?;
+    let submission = photos::submitted(client, url, key.ends_with("-rear-io")).await?;
+    let link_only = matches!(submission, photos::Submitted::LinkOnly(_));
+    let result = change_photo(&app, &key, |asset| {
+        if generation != live.generation.load(Ordering::Relaxed) {
+            return Err("Photo cache cleared".into());
+        }
+        match submission {
+            photos::Submitted::Photo {
+                bytes,
+                source,
+                page,
+            } => {
+                *asset = photos::store(
+                    &key,
+                    &bytes,
+                    Some(source),
+                    page.or_else(|| asset.product_url.clone()),
+                    true,
+                )?;
+                Ok(())
+            }
+            photos::Submitted::LinkOnly(page) => photos::set_link(&key, asset, Some(page)),
+        }
+    })?;
+    if link_only {
+        return Err("Product link saved. The site blocked access or had no usable photo. Paste a direct image URL or upload a local photo.".into());
+    }
     Ok(result)
 }
 #[tauri::command]
