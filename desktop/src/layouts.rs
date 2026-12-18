@@ -1,8 +1,9 @@
 use crate::{
     firmware::Socket,
     model::{
-        BoardSlot, Bus, ConnectedDevice, Controller, LayoutMeta, Output, PortKind, PortStatus,
-        RearPort, RigSnapshot, SlotKind as K, SlotRect, SlotStatus as Status, Source, slug,
+        BoardSlot, Bus, ConnectedDevice, Controller, HeaderKind, LayoutMeta, Output, PortKind,
+        PortStatus, RearPort, RigSnapshot, SlotKind as K, SlotRect, SlotStatus as Status, Source,
+        slug,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,20 @@ impl Calibration {
             && self.extra_rects.iter().all(|(id, rs)| {
                 rs.len() <= 32 && rs.iter().all(valid) && s.rear_ports.iter().any(|v| v.id == *id)
             })
+            && disjoint(
+                s.slots
+                    .iter()
+                    .map(|v| *self.slots.get(&v.id).unwrap_or(&v.rect)),
+            )
+            && disjoint(s.rear_ports.iter().flat_map(|p| {
+                std::iter::once(*self.rear_ports.get(&p.id).unwrap_or(&p.rect)).chain(
+                    self.extra_rects
+                        .get(&p.id)
+                        .unwrap_or(&p.extra_rects)
+                        .iter()
+                        .copied(),
+                )
+            }))
     }
 }
 pub fn save(s: &RigSnapshot, calibration: Option<Calibration>) -> io::Result<()> {
@@ -58,7 +73,7 @@ pub fn save(s: &RigSnapshot, calibration: Option<Calibration>) -> io::Result<()>
     if let Some(data) = calibration {
         if !data.valid(s) {
             return Err(io::Error::other(
-                "Unknown slot or invalid rectangle (expected percentages in 0..100)",
+                "Unknown slot, overlapping rectangles or coordinates outside 0..100",
             ));
         }
         fs::create_dir_all(
@@ -95,6 +110,10 @@ fn measured(id: &str) -> Option<SlotRect> {
         "slimsas" => [62.8, 93.8, 5.4, 4.8],
         "usb-1415" => [69.8, 95., 6.2, 4.2],
         "m-2-wifi" => [2., 55., 10., 5.],
+        "cooling-top" => [42., 1.5, 22., 4.8],
+        "cooling-right" => [91.5, 56.5, 7.8, 12.5],
+        "argb-headers" => [77.5, 95., 11.5, 4.2],
+        "front-panel" => [91.5, 83., 7.8, 10.5],
         _ => return None,
     }))
 }
@@ -125,6 +144,8 @@ fn place(s: &mut RigSnapshot) {
             K::Dimm2 => [86., 9., 5., y - 12.],
             K::Sata => [91., 64., 7., 18.],
             K::UsbHeader => [46., 94., 27., 5.],
+            K::FanHeader => [32., 1., 30., 4.],
+            K::RgbHeader => [75., 94., 20., 5.],
             K::Wifi if placed.insert("wifi") => [5., 39., 12., 6.],
             _ => {
                 rows.push((&mut slot.rect, slot.kind));
@@ -168,7 +189,70 @@ fn populated(v: &mut BoardSlot, name: &str, key: &str) {
         v.photo_keys.push(key.into())
     }
 }
-fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
+fn map_headers(s: &mut RigSnapshot, slots: &mut Vec<BoardSlot>) {
+    use HeaderKind as H;
+    let verified = s.board.verified();
+    for h in &mut s.board_headers {
+        let id = match (verified, h.kind, h.id.as_str()) {
+            (true, H::Fan, "cpu-fan" | "cpu-opt" | "rad-fan1" | "rad-fan2") => "cooling-top",
+            (true, H::Fan | H::Pump | H::ThermalSensor, _) => "cooling-right",
+            (true, H::Rgb, _) => "argb-headers",
+            (true, H::Usb, "usb-1213" | "usb-1415") => h.id.as_str(),
+            (true, H::Usb | H::Audio | H::FrontPanel, _) => "front-panel",
+            (true, H::Storage, "slimsas") => "slimsas",
+            (_, H::Storage, name) if name.starts_with("sata") => "sata",
+            (false, H::Usb, _) => "usb",
+            (false, H::Fan | H::Pump | H::ThermalSensor, _) => "fan-headers",
+            (false, H::Rgb, _) => "rgb-headers",
+            _ => continue,
+        };
+        h.slot_id = Some(id.into());
+        if h.kind == H::Usb
+            && let Some(v) = slots
+                .iter()
+                .find(|v| v.id == id && !v.part_title.is_empty())
+        {
+            h.connected_summary = Some(v.part_title.clone());
+        }
+        if h.kind == H::Storage
+            && let Some(d) = s.storage.iter().find(|d| {
+                d.slot_name
+                    .as_ref()
+                    .is_some_and(|n| n.split_whitespace().next() == Some(&h.designator))
+            })
+        {
+            h.connected_summary = Some(d.friendly_name.clone());
+        }
+    }
+    let groups: &[_] = if verified {
+        &[
+            ("cooling-top", "CPU & RAD Fans", K::FanHeader),
+            ("cooling-right", "Pump & Chassis Fans", K::FanHeader),
+            ("argb-headers", "ARGB Headers", K::RgbHeader),
+            ("front-panel", "F_PANEL & Front USB", K::UsbHeader),
+        ]
+    } else {
+        &[
+            ("fan-headers", "Fans & Pumps", K::FanHeader),
+            ("rgb-headers", "RGB Headers", K::RgbHeader),
+        ]
+    };
+    for &(id, label, kind) in groups {
+        let mut v = slot(id, label, kind);
+        v.detail = s
+            .board_headers
+            .iter()
+            .filter(|h| h.slot_id.as_deref() == Some(id))
+            .map(|h| h.designator.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if verified || !v.detail.is_empty() {
+            v.status = Status::Onboard;
+            slots.push(v);
+        }
+    }
+}
+fn board_slots(s: &mut RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
     let mut cpu = slot("cpu", "CPU", K::Cpu);
     populated(&mut cpu, &s.cpu.name, &s.cpu.photo_key);
     cpu.bus_summary = s.cpu.socket.clone();
@@ -275,10 +359,10 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
     };
     for g in s
         .usb_controllers
-        .iter()
+        .iter_mut()
         .filter(|g| g.kind == Controller::Internal)
     {
-        for d in &g.devices {
+        for d in &mut g.devices {
             if !d.name.contains("Bluetooth")
                 && !d.name.contains("Motherboard")
                 && !d.name.contains("AURA")
@@ -290,14 +374,12 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
                     .nth(1)
                     .and_then(|path| path.split_once(')'))
                     .and_then(|(port, _)| port.parse::<u32>().ok());
-                let index = match root_port {
-                    Some(11 | 12) => 0,
-                    Some(13 | 14) if headers.len() == 2 => 1,
-                    _ => headers
-                        .iter()
-                        .position(|h| h.status == Status::Empty)
-                        .unwrap_or(0),
+                let index = match (headers.len(), root_port) {
+                    (1, _) | (_, Some(11 | 12)) => 0,
+                    (_, Some(13 | 14)) => 1,
+                    _ => continue,
                 };
+                d.header_slot_id = Some(headers[index].id.clone());
                 populated(&mut headers[index], &d.name, &d.photo_key)
             }
         }
@@ -362,6 +444,7 @@ fn board_slots(s: &RigSnapshot, sockets: &[Socket]) -> Vec<BoardSlot> {
             }
         }
     }
+    map_headers(s, &mut slots);
     slots
 }
 

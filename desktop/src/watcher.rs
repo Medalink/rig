@@ -1,7 +1,9 @@
 use crate::{
     layouts::{self, Calibration},
     model::{Change, HardwareChangeEvent, PhotoAsset, PhotoStatus, RigSnapshot, now_ms},
-    photos, scanner, win32,
+    photos, scanner,
+    telemetry::{RigTelemetry, TelemetrySampler},
+    win32,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -153,6 +155,11 @@ pub fn get_snapshot(app: AppHandle) -> RigSnapshot {
     app.state::<Live>().snapshot().clone()
 }
 
+#[tauri::command]
+pub fn get_telemetry(app: AppHandle) -> RigTelemetry {
+    app.state::<Live>().snapshot().telemetry.clone()
+}
+
 async fn update(
     app: &AppHandle,
     full: bool,
@@ -169,6 +176,8 @@ async fn update(
     } else {
         let mut current = old.clone();
         scanner::refresh_metrics(&mut current);
+        crate::systems::refresh_power(&mut current.systems);
+        crate::cooling::refresh_software(&mut current.cooling);
         layouts::refresh_ports(&mut current);
         current
     };
@@ -192,7 +201,10 @@ async fn update(
                 }
             }
         } else {
-            next.photos.clone_from(&current.photos)
+            next.photos.clone_from(&current.photos);
+        }
+        if !full || current.telemetry.timestamp_ms > next.telemetry.timestamp_ms {
+            current.telemetry.clone().apply(&mut next);
         }
         current.clone_from(&next);
     }
@@ -466,6 +478,34 @@ pub fn start(app: AppHandle) -> std::io::Result<()> {
         .map(|(k, _)| k.clone())
         .collect();
     queue(&app, keys);
+    let meter = app.clone();
+    std::thread::Builder::new()
+        .name("rig-telemetry".into())
+        .spawn(move || {
+            let mut sampler = TelemetrySampler::new();
+            let interval = Duration::from_secs(2);
+            let mut last = Instant::now();
+            loop {
+                std::thread::sleep(interval.saturating_sub(last.elapsed()));
+                last = Instant::now();
+                let live = meter.state::<Live>();
+                let nvidia = live
+                    .snapshot()
+                    .gpus
+                    .iter()
+                    .any(|g| g.vendor_name == "NVIDIA");
+                let reading = tauri::async_runtime::block_on(sampler.sample(nvidia));
+                let telemetry = {
+                    let mut snapshot = live.snapshot();
+                    if reading.timestamp_ms <= snapshot.telemetry.timestamp_ms {
+                        continue;
+                    }
+                    reading.apply(&mut snapshot);
+                    snapshot.telemetry.clone()
+                };
+                let _ = meter.emit("rig:telemetry", telemetry);
+            }
+        })?;
     std::thread::Builder::new()
         .name("rig-hardware".into())
         .spawn(move || {

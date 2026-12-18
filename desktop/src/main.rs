@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![deny(unsafe_code)]
 
+mod cooling;
 mod firmware;
 mod layouts;
 mod model;
 mod photos;
 mod scanner;
+mod systems;
+mod telemetry;
 mod watcher;
 #[allow(unsafe_code, reason = "Win32 APIs require pointer-based FFI")]
 mod win32;
@@ -131,6 +134,7 @@ fn main() -> tauri::Result<()> {
             install_update,
             runtime_stats::runtime_stats,
             watcher::get_snapshot,
+            watcher::get_telemetry,
             watcher::rescan_hardware,
             watcher::lookup_photos,
             watcher::refresh_part_photo,

@@ -49,6 +49,8 @@ pub enum SlotKind {
     Sata,
     Slimsas,
     UsbHeader,
+    FanHeader,
+    RgbHeader,
     Lcd,
     Wifi,
 }
@@ -139,6 +141,10 @@ pub struct RigSnapshot {
     pub hostname: String,
     pub os_version: String,
     pub board: BoardInfo,
+    pub board_headers: Vec<BoardHeader>,
+    pub cooling: crate::cooling::CoolingInfo,
+    pub systems: crate::systems::BoardSystemsInfo,
+    pub telemetry: crate::telemetry::RigTelemetry,
     pub cpu: CpuInfo,
     pub memory: MemoryInfo,
     pub gpus: Vec<GpuInfo>,
@@ -166,9 +172,37 @@ pub struct BoardInfo {
     pub bios_vendor: String,
     pub bios_version: String,
     pub bios_date: String,
+    pub smbios_version: String,
     pub form_factor_guess: String,
     pub photo_key: String,
     pub rear_io_photo_key: String,
+}
+
+#[derive(Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HeaderKind {
+    Fan,
+    Pump,
+    ThermalSensor,
+    Rgb,
+    Usb,
+    Storage,
+    Audio,
+    FrontPanel,
+    Other,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardHeader {
+    pub id: String,
+    pub designator: String,
+    pub kind: HeaderKind,
+    pub category_label: String,
+    pub slot_id: Option<String>,
+    pub connected_summary: Option<String>,
+    pub live_value: Option<f32>,
+    pub live_unit: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -347,6 +381,8 @@ pub struct UsbControllerGroup {
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsbPeripheral {
+    #[serde(skip)]
+    pub header_slot_id: Option<String>,
     pub id: String,
     pub name: String,
     pub location: String,

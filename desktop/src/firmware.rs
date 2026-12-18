@@ -1,4 +1,6 @@
-use crate::model::{BoardInfo, CpuInfo, MemorySlot, RigSnapshot, SlotKind, slug};
+use crate::model::{
+    BoardHeader, BoardInfo, CpuInfo, HeaderKind, MemorySlot, RigSnapshot, SlotKind, slug,
+};
 use crate::win32;
 pub struct Socket {
     pub label: String,
@@ -38,6 +40,109 @@ impl Record<'_> {
             }
             name => name.into(),
         }
+    }
+    fn header(&self) -> Option<BoardHeader> {
+        use HeaderKind as H;
+        let designator = self.text(4);
+        let name = designator.to_ascii_uppercase();
+        if matches!(name.as_str(), "" | "NONE" | "N/A") {
+            return None;
+        }
+        let starts = |prefixes: &[&str]| prefixes.iter().any(|p| name.starts_with(p));
+        let (kind, label) = if starts(&["W_PUMP", "AIO_PUMP", "PUMP", "H_AMP"]) {
+            (H::Pump, "Water Pump")
+        } else if starts(&["T_SENSOR", "W_IN", "W_OUT", "W_FLOW", "EC_TEMP"])
+            || name.contains("TEMP")
+        {
+            (
+                H::ThermalSensor,
+                if name.starts_with("W_FLOW") {
+                    "Water Flow"
+                } else {
+                    "Thermal Probe"
+                },
+            )
+        } else if starts(&["CPU_FAN", "CPU_OPT"]) {
+            (H::Fan, "CPU Fan")
+        } else if name.starts_with("RAD_FAN") {
+            (H::Fan, "Radiator Fan")
+        } else if name.contains("FAN") {
+            (
+                H::Fan,
+                if starts(&["CHA_FAN", "SYS_FAN"]) {
+                    "Chassis Fan"
+                } else {
+                    "Fan"
+                },
+            )
+        } else if starts(&["ADD_GEN2", "ARGB", "D_LED", "JRAINBOW", "JARGB"]) {
+            (H::Rgb, "5V Addressable RGB")
+        } else if starts(&["RGB", "LED_"]) {
+            (H::Rgb, "RGB")
+        } else if starts(&["SATA", "SLIMSAS", "U.2"]) {
+            (
+                H::Storage,
+                if name.starts_with("SATA") {
+                    "SATA"
+                } else if name.starts_with("U.2") {
+                    "U.2"
+                } else {
+                    "SlimSAS"
+                },
+            )
+        } else if starts(&["F_AUDIO", "AAFP", "JAUD", "SPDIF"]) {
+            (
+                H::Audio,
+                if name.starts_with("SPDIF") {
+                    "Digital Audio"
+                } else {
+                    "Front Audio"
+                },
+            )
+        } else if starts(&[
+            "F_PANEL",
+            "JFP",
+            "PANEL",
+            "TPM",
+            "SPEAKER",
+            "TB_HEADER",
+            "THUNDERBOLT",
+            "COM",
+        ]) {
+            (H::FrontPanel, "Front Panel")
+        } else if !self.text(6).is_empty()
+            && !starts(&[
+                "JUSB", "F_U32", "F_USB", "USB_1213", "USB_1415", "U20G_C6", "U10G_C10", "U5G_E12",
+                "U5G_E34",
+            ])
+        {
+            return None;
+        } else if name.starts_with("U20G") {
+            (H::Usb, "Front USB-C 20G")
+        } else if name.starts_with("U10G") {
+            (H::Usb, "Front USB 10G")
+        } else if starts(&["U5G", "F_U32"]) {
+            (H::Usb, "Front USB 5G")
+        } else if starts(&["USB_", "JUSB", "F_USB"]) {
+            (H::Usb, "Front USB 2.0")
+        } else {
+            match self.byte(8) {
+                0x10 => (H::Usb, "USB"),
+                0x1d => (H::Audio, "Audio"),
+                0x20 => (H::Storage, "SATA"),
+                _ => (H::Other, "Internal Header"),
+            }
+        };
+        Some(BoardHeader {
+            id: slug(&name),
+            designator,
+            kind,
+            category_label: label.into(),
+            slot_id: None,
+            connected_summary: None,
+            live_value: None,
+            live_unit: None,
+        })
     }
     fn socket(&self) -> Socket {
         let raw = self.text(4).to_ascii_uppercase();
@@ -116,6 +221,10 @@ impl Record<'_> {
 pub fn read(s: &mut RigSnapshot) -> Vec<Socket> {
     let mut sockets = Vec::new();
     let raw = win32::firmware();
+    if let [_, major, minor, ..] = raw.as_slice() {
+        s.board.smbios_version = format!("{major}.{minor}");
+    }
+    let mut header_ids = std::collections::HashSet::new();
     let mut buf = raw.get(8..).unwrap_or_default();
     while buf.len() >= 4 {
         let len = buf[1] as usize;
@@ -145,6 +254,46 @@ pub fn read(s: &mut RigSnapshot) -> Vec<Socket> {
                 s.board.version = r.text(6);
                 s.board.serial = r.text(7);
             }
+            3 => {
+                s.systems.firmware.chassis_type = match r.byte(5) & 0x7f {
+                    3 => "Desktop",
+                    4 => "Low Profile Desktop",
+                    5 => "Pizza Box",
+                    6 => "Mini Tower",
+                    7 => "Tower",
+                    8 => "Portable",
+                    9 => "Laptop",
+                    10 => "Notebook",
+                    11 => "Handheld",
+                    12 => "Docking Station",
+                    13 => "All-in-One",
+                    14 => "Sub Notebook",
+                    15 => "Space-saving",
+                    16 => "Lunch Box",
+                    17 => "Main Server",
+                    18 => "Expansion",
+                    19 => "Subchassis",
+                    20 => "Bus Expansion",
+                    21 => "Peripheral",
+                    22 => "RAID",
+                    23 => "Rack Mount",
+                    24 => "Sealed Case PC",
+                    25 => "Multi-system",
+                    26 => "CompactPCI",
+                    27 => "AdvancedTCA",
+                    28 => "Blade",
+                    29 => "Blade Enclosure",
+                    30 => "Tablet",
+                    31 => "Convertible",
+                    32 => "Detachable",
+                    33 => "IoT Gateway",
+                    34 => "Embedded PC",
+                    35 => "Mini PC",
+                    36 => "Stick PC",
+                    _ => "Unknown",
+                }
+                .into();
+            }
             4 if r.byte(24) & 64 != 0 || !r.text(16).is_empty() => {
                 let count = |n, ext| match r.byte(n) {
                     255 => r.word(ext),
@@ -159,6 +308,15 @@ pub fn read(s: &mut RigSnapshot) -> Vec<Socket> {
                     photo_key: slug(&name),
                     name,
                 };
+            }
+            8 if len >= 9 => {
+                if let Some(mut header) = r.header() {
+                    if header.id.is_empty() || !header_ids.insert(header.id.clone()) {
+                        header.id = format!("header-{}-{}", r.word(2), s.board_headers.len());
+                        header_ids.insert(header.id.clone());
+                    }
+                    s.board_headers.push(header);
+                }
             }
             9 => sockets.push(r.socket()),
             17 => s.memory.slots.push(r.memory()),

@@ -11,12 +11,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Tree<'a> = HashMap<&'a str, &'a Device>;
-fn ancestors<'a>(d: &'a Device, tree: &'a Tree<'a>) -> impl Iterator<Item = &'a Device> {
+pub type Tree<'a> = HashMap<&'a str, &'a Device>;
+pub fn ancestors<'a>(d: &'a Device, tree: &'a Tree<'a>) -> impl Iterator<Item = &'a Device> {
     std::iter::successors(Some(d), |v| tree.get(v.parent.as_str()).copied()).take(32)
 }
 
-fn id_field<'a>(id: &'a str, field: &str, n: usize) -> &'a str {
+pub fn id_field<'a>(id: &'a str, field: &str, n: usize) -> &'a str {
     id.split_once(field)
         .and_then(|(_, s)| s.get(..n))
         .unwrap_or_default()
@@ -72,24 +72,35 @@ fn graphics(d: &Device) -> GpuInfo {
         is_integrated,
     }
 }
-async fn enrich(gpus: &mut [GpuInfo]) {
-    if !gpus.iter().any(|g| g.vendor_name == "NVIDIA") {
-        return;
-    }
-    let Some(path) = std::env::var_os("PATH").and_then(|paths| {
+pub async fn nvidia(query: &str) -> Option<String> {
+    let path = std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
             .filter(|d| d.is_absolute())
             .map(|p| p.join("nvidia-smi.exe"))
             .find(|p| p.exists())
-    }) else {
-        return;
-    };
+    })?;
     let mut command = tokio::process::Command::new(path);
-    command.creation_flags(0x08000000).kill_on_drop(true).args(["--query-gpu=pci.bus_id,memory.total,driver_version,vbios_version,pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current,pcie.link.width.max","--format=csv,noheader,nounits"]);
-    let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(3), command.output()).await else {
+    command
+        .creation_flags(0x08000000)
+        .kill_on_drop(true)
+        .arg(format!("--query-gpu={query}"))
+        .arg("--format=csv,noheader,nounits");
+    let out = tokio::time::timeout(Duration::from_millis(2500), command.output())
+        .await
+        .ok()?
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+async fn enrich(gpus: &mut [GpuInfo]) {
+    if !gpus.iter().any(|g| g.vendor_name == "NVIDIA") {
+        return;
+    }
+    let Some(out) = nvidia("pci.bus_id,memory.total,driver_version,vbios_version,pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current,pcie.link.width.max").await else {
         return;
     };
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in out.lines() {
         let fields = line.split(',').map(str::trim).collect::<Vec<_>>();
         let [id, mem, driver, vbios, speed, max_speed, width, max_width] = fields.as_slice() else {
             continue;
@@ -261,21 +272,10 @@ fn usb(devices: &[Device], tree: &Tree<'_>) -> Vec<UsbControllerGroup> {
             _ => d.name.as_str(),
         };
         let lower = name.to_ascii_lowercase();
-        let (kind, group) = if [
-            "lian",
-            "uni fan",
-            "commander",
-            "kraken",
-            "aura",
-            "motherboard lcd",
-            "bluetooth",
-            "usb audio",
-            "cooler",
-            "hydro",
-            "galahad",
-        ]
-        .iter()
-        .any(|v| lower.contains(v))
+        let (kind, group) = if crate::cooling::internal_controller(d)
+            || ["aura", "motherboard lcd", "bluetooth", "usb audio"]
+                .iter()
+                .any(|v| lower.contains(v))
         {
             (Controller::Internal, "Internal motherboard headers")
         } else if d.id.starts_with("USB4")
@@ -304,6 +304,7 @@ fn usb(devices: &[Device], tree: &Tree<'_>) -> Vec<UsbControllerGroup> {
                 groups.len() - 1
             });
         groups[i].devices.push(UsbPeripheral {
+            header_slot_id: None,
             id: d.id.clone(),
             name: name.into(),
             location: if d.path.is_empty() {
@@ -359,6 +360,7 @@ pub fn refresh_metrics(s: &mut RigSnapshot) {
 
 pub async fn scan() -> RigSnapshot {
     let start = Instant::now();
+    let mut sampler = crate::telemetry::TelemetrySampler::new();
     let mut s = RigSnapshot {
         scanned_at_ms: now_ms(),
         hostname: sysinfo::System::host_name().unwrap_or_default(),
@@ -471,6 +473,12 @@ pub async fn scan() -> RigSnapshot {
     s.usb_controllers = usb(&devices, &tree);
     refresh_metrics(&mut s);
     crate::layouts::populate(&mut s, &sockets);
+    crate::systems::populate(&mut s, &devices, &tree);
+    crate::cooling::populate(&mut s, &devices, &tree);
+    let reading = sampler
+        .sample(s.gpus.iter().any(|g| g.vendor_name == "NVIDIA"))
+        .await;
+    reading.apply(&mut s);
     crate::photos::initialize(&mut s);
     s.scan_duration_ms = start.elapsed().as_millis() as u64;
     s

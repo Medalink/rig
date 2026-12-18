@@ -65,6 +65,8 @@ fn decode(s: &[u16]) -> String {
 }
 
 pub struct Device {
+    pub manufacturer: String,
+    pub problem: Option<u32>,
     pub id: String,
     pub parent: String,
     pub class: String,
@@ -146,9 +148,22 @@ pub fn devices() -> Vec<Device> {
         if !id.starts_with("PCI")
             && !id.starts_with("USB")
             && !id.starts_with("DISPLAY")
+            && !id.starts_with("HID\\")
+            && !id.starts_with("HDAUDIO\\")
+            && !id.starts_with("ACPI\\MSFT0101")
             && !matches!(
                 class.as_str(),
-                "DiskDrive" | "SCSIAdapter" | "Display" | "Monitor" | "Net" | "USB"
+                "DiskDrive"
+                    | "SCSIAdapter"
+                    | "Display"
+                    | "Monitor"
+                    | "Net"
+                    | "USB"
+                    | "MEDIA"
+                    | "Media"
+                    | "AudioEndpoint"
+                    | "Battery"
+                    | "SecurityDevices"
             )
         {
             continue;
@@ -173,6 +188,8 @@ pub fn devices() -> Vec<Device> {
                 .filter(|n| *n > 0 && *n <= 64)
         };
         result.push(Device {
+            manufacturer: string(&prop::DEVPKEY_Device_Manufacturer),
+            problem: number(&prop::DEVPKEY_Device_ProblemCode),
             parent: string(&prop::DEVPKEY_Device_Parent).to_ascii_uppercase(),
             name,
             location: string(&prop::DEVPKEY_Device_LocationInfo),
@@ -248,6 +265,173 @@ pub fn registry(key: &str, value: &str) -> Vec<u8> {
     }
     bytes.truncate(len as usize);
     bytes
+}
+
+fn registry_text(key: &str, name: &str) -> String {
+    decode(
+        &registry(key, name)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
+            .collect::<Vec<_>>(),
+    )
+}
+
+pub fn power_plan() -> String {
+    let root = r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes";
+    let id = registry_text(root, "ActivePowerScheme");
+    if id.is_empty() {
+        return id;
+    }
+    let name = registry_text(&format!(r"{root}\{id}"), "FriendlyName");
+    if !name.starts_with('@') {
+        return if name.is_empty() { id } else { name };
+    }
+    let mut parts = name.match_indices(',');
+    let resource = parts.nth(1).map_or(name.as_str(), |(end, _)| &name[..end]);
+    let mut result = [0u16; 512];
+    // SAFETY: The resource reference is null-terminated and result holds the stated WCHAR count.
+    if unsafe {
+        windows_sys::Win32::UI::Shell::SHLoadIndirectString(
+            wide(resource).as_ptr(),
+            result.as_mut_ptr(),
+            result.len() as u32,
+            null(),
+        )
+    } == 0
+    {
+        return decode(&result);
+    }
+    name.splitn(3, ',').nth(2).map_or(id, str::to_owned)
+}
+
+pub fn power_status() -> crate::systems::PowerSystemInfo {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut power = crate::systems::PowerSystemInfo::default();
+    let mut status = std::mem::MaybeUninit::<SYSTEM_POWER_STATUS>::uninit();
+    // SAFETY: The output is writable and read only when Windows initialized the whole structure.
+    let status = unsafe {
+        if GetSystemPowerStatus(status.as_mut_ptr()) == 0 {
+            return power;
+        }
+        status.assume_init()
+    };
+    power.ac_online = (status.ACLineStatus <= 1).then_some(status.ACLineStatus == 1);
+    if status.BatteryFlag & 128 == 0 {
+        power.battery_charging = status.BatteryFlag & 8 != 0;
+        power.battery_percent =
+            (status.BatteryLifePercent <= 100).then_some(status.BatteryLifePercent);
+        power.battery_runtime_mins =
+            (status.BatteryLifeTime != u32::MAX).then_some(status.BatteryLifeTime / 60);
+    }
+    power
+}
+
+pub struct Traffic {
+    pub index: u32,
+    pub name: String,
+    pub speed: u64,
+    pub rx: u64,
+    pub tx: u64,
+}
+
+pub fn traffic() -> Option<Traffic> {
+    let mut table = null_mut();
+    // SAFETY: The output pointer receives a Windows-owned variable-length table on success.
+    if unsafe { ip::GetIfTable2(&mut table) } != 0 || table.is_null() {
+        return None;
+    }
+    let mut primary = 0;
+    // SAFETY: Only a local routing-table lookup. The output index is writable.
+    unsafe { ip::GetBestInterface(u32::from_ne_bytes([192, 0, 2, 1]), &mut primary) };
+    // SAFETY: The table owns NumEntries contiguous rows starting at its inline Table field.
+    let rows = unsafe {
+        std::slice::from_raw_parts(
+            std::ptr::addr_of!((*table).Table).cast::<ip::MIB_IF_ROW2>(),
+            (*table).NumEntries as usize,
+        )
+    };
+    let best = rows
+        .iter()
+        .filter(|r| {
+            r.OperStatus == 1
+                && matches!(r.Type, 6 | 71)
+                && r.InterfaceAndOperStatusFlags._bitfield & 1 != 0
+        })
+        .max_by_key(|r| (r.InterfaceIndex == primary, r.TransmitLinkSpeed))
+        .map(|r| Traffic {
+            index: r.InterfaceIndex,
+            name: decode(&r.Alias),
+            speed: if r.TransmitLinkSpeed == u64::MAX {
+                0
+            } else {
+                r.TransmitLinkSpeed / 1_000_000
+            },
+            rx: r.InOctets,
+            tx: r.OutOctets,
+        });
+    // SAFETY: All selected fields are copied and no references to this allocation remain.
+    unsafe { ip::FreeMibTable(table.cast()) };
+    best
+}
+
+pub fn hwinfo(local: bool) -> Option<Vec<u8>> {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            Diagnostics::Debug::ReadProcessMemory, Memory as mem, Threading::GetCurrentProcess,
+        },
+    };
+    let name = wide(if local {
+        r"Local\HWiNFO_SENS_SM2"
+    } else {
+        r"Global\HWiNFO_SENS_SM2"
+    });
+    // SAFETY: name is terminated. The mapping is read-only and the view retains its own reference.
+    let view = unsafe {
+        let handle = mem::OpenFileMappingW(mem::FILE_MAP_READ, 0, name.as_ptr());
+        if handle.is_null() {
+            return None;
+        }
+        let view = mem::MapViewOfFile(handle, mem::FILE_MAP_READ, 0, 0, 0);
+        CloseHandle(handle);
+        view
+    };
+    if view.Value.is_null() {
+        return None;
+    }
+    // SAFETY: Query the live view, then copy only its first committed region into owned memory.
+    // Windows handles concurrent external writes without borrowing the shared bytes as a Rust slice.
+    unsafe {
+        let mut info: mem::MEMORY_BASIC_INFORMATION = zeroed();
+        let mut bytes = None;
+        if mem::VirtualQuery(
+            view.Value,
+            &mut info,
+            size_of::<mem::MEMORY_BASIC_INFORMATION>(),
+        ) != 0
+            && info.BaseAddress == view.Value
+            && info.State == mem::MEM_COMMIT
+            && (44..=16_777_216).contains(&info.RegionSize)
+        {
+            let mut data = vec![0u8; info.RegionSize];
+            let mut read = 0;
+            if ReadProcessMemory(
+                GetCurrentProcess(),
+                view.Value,
+                data.as_mut_ptr().cast(),
+                data.len(),
+                &mut read,
+            ) != 0
+                && read == data.len()
+            {
+                bytes = Some(data);
+            }
+        }
+        mem::UnmapViewOfFile(view);
+        bytes
+    }
 }
 
 pub fn active_outputs() -> Option<Vec<(String, Output)>> {
